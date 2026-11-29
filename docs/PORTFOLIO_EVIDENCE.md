@@ -4,21 +4,21 @@
 
 - GitHub `main` matched the requested starting revision `d19907e49b16adf63ec9e4ae8ad1b01cf08e7459`. Its [CI run](https://github.com/The-Null-Catchers/FitTrack/actions/runs/44525123705) and [Release run](https://github.com/The-Null-Catchers/FitTrack/actions/runs/44525123504) completed successfully.
 - The pristine checkout passed 172 backend tests and 201 Flutter tests locally. The opt-in Flutter contract and screenshot cases were skipped in the baseline unit run. Admin formatting, type checking, lint and production build passed on Node.js 22.
-- The last implementation and UI revision for this evidence is `0fb8947469bbc3fe914735e24ab8f3d201a62d44`. See [portfolio branch CI](https://github.com/The-Null-Catchers/FitTrack/actions/workflows/ci.yml?query=branch%3Aportfolio%2Ffittrack-completion) for the exact PR head SHA on each run. This evidence and gallery are committed separately from the implementation.
+- All eight CI jobs passed at `1acd73c9ac2ff82fccefd8b6b5e660676d5df696`. The follow-up commit records those results. The [pull request](https://github.com/The-Null-Catchers/FitTrack/pull/37) shows the delivery SHA and its checks. [Verified CI run](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892).
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
 | Backend | 175 tests passed on Python 3.11.17 against SQLite. Ruff lint and format passed. |
-| Migrations | Alembic upgraded both the initial migration and the new workout-name migration on an isolated SQLite file. PostgreSQL 16 migration and model-diff verification run in GitHub Actions. |
-| Flutter | Flutter 3.27.4 and Dart 3.6.2. See the mobile CI job for analysis, unit tests, coverage and screenshot layout checks. |
+| Migrations | Alembic upgraded both the initial migration and the new workout-name migration on an isolated SQLite file. PostgreSQL 16 migration, schema comparison and reference seeding passed. [PostgreSQL job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141341420098). |
+| Flutter | 205 unit and widget tests passed on Flutter 3.27.4 and Dart 3.6.2. Analysis reported no issues. All 15 live HTTP contract tests passed separately. [Mobile job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141341419855). |
 | Live offline contract | File-backed SQLite and a real FastAPI HTTP connection. Two sets persisted locally, survived app-state recreation and had one value edited offline. The completed session, both sets, 602.5 kg volume and exercise progress were verified on the server. |
 | Retry and recovery | The API committed the workout and water entry, then the harness dropped the reply. Replay returned two duplicate results. With one reply deliberately omitted, the client retained that entry and removed the acknowledged workout. The next sync emptied the queue. The test also checked a revoked session, account switching and sign-in to the original account. |
-| Full acceptance | `scripts/acceptance.py` passed all 75 checks against a seeded local FastAPI, SQLite and local signed media. Docker Compose development and production-overlay config validation passed. Container builds and the PostgreSQL, Redis and MinIO walkthrough run in GitHub Actions. |
-| Admin | Prettier, TypeScript, ESLint and a production build on Node.js 22.23.5. Next.js was updated to 15.5.29 after the baseline audit found a moderate advisory. The patched npm install reported zero advisories. |
+| Full acceptance | `scripts/acceptance.py` passed all 75 checks against a seeded local FastAPI, SQLite and local signed media. Docker Compose development and production-overlay config validation passed. CI also passed the 75-check walkthrough and live Flutter contracts against PostgreSQL, Redis, MinIO and the worker. Both container images built and API liveness passed. [Acceptance job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141342093850) · [Docker job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141341420161). |
+| Admin | Prettier, TypeScript, ESLint and a production build on Node.js 22.23.5. Next.js was updated to 15.5.29 after the baseline audit found a moderate advisory. The patched npm install reported zero advisories. [Admin job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141341420081). |
 | Localization | Flutter rendered six screen states in English and Arabic at 320×480, 360×640 and 412×915. The renderer checks for layout errors. The gallery contains six 412×915 PNGs of real widgets with synthetic bundled data and DejaVu Sans. |
-| Android | GitHub Actions builds the release variant using the debug key for compile validation. Physical-device and emulator execution remain pending. No Android device was visible to ADB in the local environment. |
+| Android | CI built a 27.3 MB release APK for `app.fittrack.fittrack` version 1.0.0 (2), using the compile-validation debug key. The APK contained arm64-v8a, armeabi-v7a, x86 and x86_64 libraries. Physical-device and emulator execution remain pending. ADB listed no connected devices. [Android job](https://github.com/The-Null-Catchers/FitTrack/actions/runs/46261312892/job/141341420207). |
 | Media | Six [portfolio screenshots](screenshots/portfolio/) and a [90-second script](PORTFOLIO_DEMO.md#90-second-recording-script). A native device recording is pending. |
 
 The Flutter contract exercises disk reopening and process-state recreation in
