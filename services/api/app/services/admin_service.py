@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import NotFoundError, ValidationError
 from app.core.redis import redis_health
+from app.jobs.queue import worker_health
 from app.models.ai import AIGeneration, AIMessage
 from app.models.body import ProgressPhoto
 from app.models.enums import SessionStatus, UserRole, UserStatus
@@ -354,13 +355,14 @@ async def system_health(db: AsyncSession) -> dict[str, Any]:
 
     storage = await get_storage().health()
     redis_state = await redis_health()
+    worker, queued_jobs = await worker_health(redis_state)
     return {
         "api": "ok",
         "database": database,
         "redis": redis_state,
         "storage": storage,
-        # The worker shares the Redis instance; a live queue means it can run.
-        "worker": "ok" if redis_state == "ok" else "unknown",
+        "worker": worker,
+        "queued_jobs": queued_jobs,
         "version": settings.PROJECT_NAME,
         "environment": settings.ENVIRONMENT,
         "uptime_seconds": round((datetime.now(UTC) - _STARTED_AT).total_seconds(), 1),

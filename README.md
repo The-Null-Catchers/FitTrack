@@ -4,8 +4,8 @@
 
 **A fitness and nutrition platform — Flutter app, FastAPI backend, Next.js admin dashboard.**
 
-Workouts, programs, nutrition, body metrics, goals, habits, progress analytics
-and an AI coach, built offline-first.
+Record workouts in English or Arabic, keep training offline, then sync completed
+sessions into server history and progress analytics.
 
 [![CI](https://github.com/The-Null-Catchers/FitTrack/actions/workflows/ci.yml/badge.svg)](https://github.com/The-Null-Catchers/FitTrack/actions/workflows/ci.yml)
 
@@ -60,26 +60,22 @@ programs from the real exercise library. It works with no API key configured,
 and it routes anything that reads as pain, injury or a medical condition to a
 qualified professional before any model is called.
 
-Everything works in English and Arabic, light and dark.
+The mobile app supports English and Arabic, with light and dark themes.
 
 ## Screenshots
 
-Open a successful [CI run](https://github.com/The-Null-Catchers/FitTrack/actions/workflows/ci.yml)
-and download the `fittrack-portfolio-screenshots` artifact. The `ar-412x915`
-and `en-412x915` folders include Home, Workout, Nutrition, and Progress rendered
-by Flutter with bundled synthetic demo data and a substitute font. The artifact
-is retained for 30 days.
+<table>
+  <tr>
+    <td><img src="docs/screenshots/portfolio/home-en.png" width="210" alt="FitTrack home dashboard in English"></td>
+    <td><img src="docs/screenshots/portfolio/rest-timer-en.png" width="210" alt="Active workout with a logged set and rest timer"></td>
+    <td><img src="docs/screenshots/portfolio/progress-ar.png" width="210" alt="FitTrack training progress in Arabic, displayed right to left"></td>
+  </tr>
+</table>
 
-To render the same screens locally, run from `apps/mobile` after `flutter pub get`
-on a Linux machine with DejaVu Sans and SQLite installed:
-
-```sh
-FITTRACK_PORTFOLIO=1 FITTRACK_SCREENSHOT_DIR=/tmp/fittrack-portfolio \
-  flutter test test/tools/render_screens_test.dart
-```
-
-Run `docker compose up -d && docker compose run --rm api seed --demo`, sign in
-as the demo user, and every screen is populated with twelve weeks of history.
+These images come from Flutter's widget renderer using bundled synthetic data and
+DejaVu Sans. The [gallery](docs/screenshots/portfolio/) shows the workout grid,
+rest timer and progress in both languages. Reproduce the capture with the
+[demo instructions](docs/PORTFOLIO_DEMO.md#capture-verification).
 
 ## Architecture
 
@@ -204,7 +200,7 @@ fittrack/
 │   │   ├── app/jobs/         background tasks
 │   │   ├── app/seeds/        exercises, foods, templates, demo data
 │   │   ├── alembic/          migrations
-│   │   └── tests/            167 tests
+│   │   └── tests/            API and service regression tests
 │   └── worker/           runs the API image with the worker entrypoint
 ├── infra/
 │   ├── docker/           production compose overlay
@@ -248,7 +244,7 @@ export DATABASE_URL="postgresql+asyncpg://fittrack:fittrack@localhost:5432/fittr
 alembic upgrade head
 python -m app.seeds --demo
 
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --no-access-log
 ```
 
 ### The mobile app
@@ -374,7 +370,7 @@ request.
 ### Per app
 
 ```bash
-# Backend — 167 tests, no services required
+# Backend — SQLite test suite, no services required
 cd services/api && pytest -q
 
 # Mobile
@@ -472,4 +468,7 @@ MIT. See [`LICENSE`](LICENSE).
 
 ## Portfolio roadmap
 
-See the [repository-specific portfolio roadmap](PORTFOLIO_ROADMAP.md) for priorities, acceptance criteria, demo scope, and release evidence. This complements the existing implementation and status documentation.
+Follow the [portfolio demo](docs/PORTFOLIO_DEMO.md) for the server-backed offline
+workout and the bundled demo. The [case study](docs/CASE_STUDY.md) explains the design,
+and the [evidence log](docs/PORTFOLIO_EVIDENCE.md) records what was verified.
+See the [portfolio roadmap](PORTFOLIO_ROADMAP.md) for remaining work.

@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import ConflictError, NotFoundError, PermissionError_, ValidationError
 from app.models.enums import SessionStatus, SetType, TrackingType
-from app.models.program import WorkoutDay, WorkoutDayExercise
+from app.models.program import WorkoutDay, WorkoutDayExercise, WorkoutProgram
 from app.models.user import User
 from app.models.workout import (
     PersonalRecord,
@@ -86,7 +86,7 @@ def _target_snapshot(item: WorkoutDayExercise) -> dict[str, Any]:
 
 
 async def start(
-    db: AsyncSession, user: User, data: SessionStartRequest
+    db: AsyncSession, user: User, data: SessionStartRequest, *, commit: bool = True
 ) -> tuple[WorkoutSession, bool]:
     """Start a workout. Returns ``(session, created)``.
 
@@ -128,13 +128,24 @@ async def start(
         if day.program.user_id not in (user.id, None) and not day.program.is_template:
             raise PermissionError_("That program belongs to someone else.")
 
+    program_id = (
+        uuid.UUID(data.program_id) if data.program_id else (day.program_id if day else None)
+    )
+    if day and program_id != day.program_id:
+        raise ValidationError("That workout day doesn't belong to the selected program.")
+    if program_id and day is None:
+        program = await db.get(WorkoutProgram, program_id)
+        if program is None or program.is_deleted:
+            raise NotFoundError("We couldn't find that program.")
+        if program.user_id != user.id and not program.is_template:
+            raise PermissionError_("That program belongs to someone else.")
+
     session = WorkoutSession(
         user_id=user.id,
-        program_id=uuid.UUID(data.program_id)
-        if data.program_id
-        else (day.program_id if day else None),
+        program_id=program_id,
         day_id=day.id if day else None,
         name=data.name or (day.name if day else "Quick workout"),
+        name_ar=data.name_ar if data.name or day else "تمرين سريع",
         status=SessionStatus.IN_PROGRESS,
         started_at=data.started_at or datetime.now(UTC),
         client_uuid=data.client_uuid,
@@ -159,7 +170,10 @@ async def start(
     elif data.exercises:
         await _replace_exercises(db, session, data.exercises, user=user)
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return await get_for_user(db, session.id, user), True
 
 
@@ -372,6 +386,8 @@ async def update_session(
 ) -> WorkoutSession:
     session = await get_for_user(db, session_id, user)
     for field, value in data.model_dump(exclude_unset=True).items():
+        if field == "name" and value is not None and value != session.name:
+            session.name_ar = None
         setattr(session, field, value)
     await db.commit()
     return await get_for_user(db, session_id, user)
@@ -394,7 +410,12 @@ def _recompute_totals(session: WorkoutSession) -> None:
 
 
 async def finish(
-    db: AsyncSession, session_id: uuid.UUID, user: User, data: SessionFinishRequest
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    user: User,
+    data: SessionFinishRequest,
+    *,
+    commit: bool = True,
 ) -> tuple[WorkoutSession, list[PersonalRecord]]:
     session = await get_for_user(db, session_id, user)
 
@@ -403,14 +424,18 @@ async def finish(
         session = await get_for_user(db, session_id, user)
 
     completed_at = data.completed_at or datetime.now(UTC)
+    if completed_at.tzinfo is None:
+        completed_at = completed_at.replace(tzinfo=UTC)
     started_at = session.started_at
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=UTC)
 
     session.status = SessionStatus.COMPLETED
     session.completed_at = completed_at
-    session.duration_seconds = data.duration_seconds or max(
-        0, int((completed_at - started_at).total_seconds())
+    session.duration_seconds = (
+        data.duration_seconds
+        if data.duration_seconds is not None
+        else max(0, int((completed_at - started_at).total_seconds()))
     )
     if data.notes is not None:
         session.notes = data.notes
@@ -426,7 +451,10 @@ async def finish(
 
     records = await records_service.evaluate_session(db, session)
     await exercise_service.bump_popularity(db, [item.exercise_id for item in session.exercises])
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return await get_for_user(db, session_id, user), records
 
 
@@ -461,6 +489,7 @@ async def duplicate(db: AsyncSession, session_id: uuid.UUID, user: User) -> Work
         program_id=source.program_id,
         day_id=source.day_id,
         name=source.name,
+        name_ar=source.name_ar,
         status=SessionStatus.IN_PROGRESS,
         started_at=datetime.now(UTC),
     )
@@ -653,6 +682,7 @@ def serialize_session(
     payload: dict[str, Any] = {
         "id": str(session.id),
         "name": session.name,
+        "name_ar": session.name_ar,
         "status": session.status,
         "started_at": session.started_at,
         "completed_at": session.completed_at,

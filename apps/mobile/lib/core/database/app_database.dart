@@ -29,7 +29,8 @@ class AppDatabase {
   static const String outboxTable = 'outbox';
   static const String cacheTable = 'cache';
   static const String activeSessionTable = 'active_session';
-  static const int _version = 1;
+  static const int _version = 2;
+  static const String legacyOwner = 'legacy';
 
   static Future<AppDatabase> open({String? path}) async {
     final String databasePath =
@@ -48,34 +49,40 @@ class AppDatabase {
   }
 
   static Future<void> _createSchema(Database db, int version) async {
+    await db.execute('CREATE TABLE local_metadata (key TEXT PRIMARY KEY)');
+
     await db.execute('''
       CREATE TABLE $outboxTable (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        client_uuid TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        client_uuid TEXT NOT NULL,
         entity TEXT NOT NULL,
         operation TEXT NOT NULL DEFAULT 'create',
         payload TEXT NOT NULL,
         created_at TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
-        status TEXT NOT NULL DEFAULT 'pending'
+        status TEXT NOT NULL DEFAULT 'pending',
+        UNIQUE (owner, client_uuid)
       )
     ''');
     await db.execute(
-      'CREATE INDEX idx_outbox_status ON $outboxTable (status, created_at)',
+      'CREATE INDEX idx_outbox_status ON $outboxTable (owner, status, id)',
     );
 
     await db.execute('''
       CREATE TABLE $cacheTable (
-        key TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        key TEXT NOT NULL,
         payload TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (owner, key)
       )
     ''');
 
     await db.execute('''
       CREATE TABLE $activeSessionTable (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
+        owner TEXT PRIMARY KEY,
         client_uuid TEXT NOT NULL,
         payload TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -84,19 +91,74 @@ class AppDatabase {
   }
 
   static Future<void> _upgradeSchema(Database db, int from, int to) async {
-    // Only version 1 exists so far. Future migrations append here; the app
-    // never drops a table, because the outbox may hold unsynced work.
+    if (from < 2) {
+      await db.execute('DROP INDEX idx_outbox_status');
+      for (final String table in _accountTables) {
+        await db.execute('ALTER TABLE $table RENAME TO ${table}_v1');
+      }
+      await _createSchema(db, to);
+      await db.execute(
+        'INSERT INTO $outboxTable (id, owner, client_uuid, entity, operation, '
+        'payload, created_at, attempts, last_error, status) '
+        'SELECT id, ?, client_uuid, entity, operation, payload, created_at, '
+        'attempts, last_error, status FROM ${outboxTable}_v1',
+        <Object?>[legacyOwner],
+      );
+      await db.execute(
+        'INSERT INTO $cacheTable (owner, key, payload, updated_at) '
+        'SELECT ?, key, payload, updated_at FROM ${cacheTable}_v1',
+        <Object?>[legacyOwner],
+      );
+      await db.execute(
+        'INSERT INTO $activeSessionTable (owner, client_uuid, payload, updated_at) '
+        'SELECT ?, client_uuid, payload, updated_at FROM ${activeSessionTable}_v1',
+        <Object?>[legacyOwner],
+      );
+      for (final String table in _accountTables) {
+        await db.execute('DROP TABLE ${table}_v1');
+      }
+    }
   }
+
+  static const List<String> _accountTables = <String>[
+    outboxTable,
+    cacheTable,
+    activeSessionTable,
+  ];
 
   Future<void> close() => _db.close();
 
-  /// Wipe local state on sign-out. Unsynced work is intentionally included:
-  /// it belongs to the account that is leaving the device.
-  Future<void> clear() async {
+  /// Only a session already stored when the app starts can claim v1 data.
+  Future<void> claimLegacyData(String? owner) async {
     await _db.transaction((Transaction txn) async {
-      await txn.delete(outboxTable);
-      await txn.delete(cacheTable);
-      await txn.delete(activeSessionTable);
+      final List<Map<String, Object?>> claimed = await txn.query(
+        'local_metadata',
+        where: 'key = ?',
+        whereArgs: <Object?>['legacy_claimed'],
+      );
+      if (claimed.isNotEmpty) return;
+      await txn
+          .insert('local_metadata', <String, Object?>{'key': 'legacy_claimed'});
+      if (owner == null) return;
+      for (final String table in _accountTables) {
+        await txn.update(
+          table,
+          <String, Object?>{'owner': owner},
+          where: 'owner = ?',
+          whereArgs: <Object?>[legacyOwner],
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
+  }
+
+  /// Remove the local data of an explicitly deleted account.
+  Future<void> clear({String owner = legacyOwner}) async {
+    await _db.transaction((Transaction txn) async {
+      for (final String table in _accountTables) {
+        await txn
+            .delete(table, where: 'owner = ?', whereArgs: <Object?>[owner]);
+      }
     });
   }
 }

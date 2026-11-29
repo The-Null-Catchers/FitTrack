@@ -122,7 +122,12 @@ async def _unique_slug(db: AsyncSession, name: str) -> str:
 
 
 async def create(
-    db: AsyncSession, data: ExerciseCreate, *, user: User, as_public: bool = False
+    db: AsyncSession,
+    data: ExerciseCreate,
+    *,
+    user: User,
+    as_public: bool = False,
+    commit: bool = True,
 ) -> Exercise:
     if as_public and not user.is_admin:
         raise PermissionError_("Only administrators can publish library exercises.")
@@ -148,7 +153,10 @@ async def create(
     )
     exercise.search_text = exercise.build_search_text()
     db.add(exercise)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     await db.refresh(exercise)
     return exercise
 

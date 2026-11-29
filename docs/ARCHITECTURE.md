@@ -146,7 +146,7 @@ doesn't need at the cost of a generation step in every build.
 
 ### Offline
 
-Three tables carry the whole story:
+Three account-scoped tables carry workout and cache data.
 
 | Table | Holds |
 | --- | --- |
@@ -154,21 +154,24 @@ Three tables carry the whole story:
 | `outbox` | Queued mutations with the `client_uuid` the server uses as an idempotency key |
 | `cache` | JSON documents keyed by a stable string, so screens render on a cold start offline |
 
-The sync controller drains the outbox when connectivity returns and when the app
-resumes. Each operation reports back as `applied`, `duplicate`, `conflict` or
-`failed`; the first two retire it, a failure retries with a cap and then parks
-for a manual retry rather than blocking the queue forever.
+Completing a workout offline transfers the active row into the outbox in a
+SQLite transaction. A relaunch or sign-in to the same account restores the
+draft and its queue. Sign-out clears session credentials. Explicit account
+deletion also removes its local data. Version 1 rows are assigned to a stored
+session on first upgrade when an owner can be inferred. Unattributed rows stay
+isolated.
 
-Writes follow one shape everywhere: **update memory, persist, then talk to the
-network if it happens to be there.** Nothing in the logging path awaits a
-request.
+The sync controller drains the outbox on reconnect, resume, sign-in and manual
+retry. Each entry gets one attempt per pass. Matching applied and duplicate
+results remove their local rows. Missing results remain queued, and explicit
+conflicts or repeated rejections park entries for retry.
 
 ### The rest timer
 
-Driven by a wall-clock deadline, not a tick counter. The periodic timer only
-triggers repaints; the remaining time is always `deadline - now`. That's why it
-stays correct after the OS freezes the app in the background — on resume the
-controller simply recomputes.
+The timer stores a wall-clock deadline in the account cache. A periodic callback
+repaints. Foregrounding and process recreation recompute the remaining time
+from the deadline, and an expired persisted timer clears quietly. Changing the
+device clock changes the remaining time against the stored deadline.
 
 ### Units
 

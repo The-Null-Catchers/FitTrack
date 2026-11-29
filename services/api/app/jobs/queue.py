@@ -10,11 +10,15 @@ from __future__ import annotations
 from typing import Any
 
 from arq.connections import RedisSettings, create_pool
+from arq.constants import default_queue_name
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.redis import get_redis
 
 logger = get_logger(__name__)
+WORKER_HEARTBEAT_KEY = f"{default_queue_name}:fittrack:heartbeat"
 
 
 def redis_settings() -> RedisSettings:
@@ -31,3 +35,17 @@ async def enqueue(job_name: str, *args: Any, **kwargs: Any) -> str | None:
         logger.warning("jobs.enqueue_failed", job=job_name)
         return None
     return job.job_id if job else None
+
+
+async def worker_health(redis_state: str) -> tuple[str, int | None]:
+    """Return heartbeat state and queue entries, without reading any job payloads."""
+    if redis_state != "ok":
+        return "unknown", None
+    try:
+        async with get_redis().pipeline(transaction=False) as pipe:
+            heartbeat, queued = (
+                await pipe.exists(WORKER_HEARTBEAT_KEY).zcard(default_queue_name).execute()
+            )
+    except (RedisError, OSError):
+        return "unknown", None
+    return ("ok" if heartbeat else "unavailable"), queued

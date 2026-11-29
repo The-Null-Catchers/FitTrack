@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 
 import '../config/env.dart';
 import '../storage/secure_storage.dart';
@@ -21,6 +20,7 @@ class ApiClient {
     required SecureStorage storage,
     Dio? dio,
     this.onSessionExpired,
+    this.acceptsToken,
   })  : _storage = storage,
         _dio = dio ?? Dio() {
     _dio.options
@@ -36,18 +36,25 @@ class ApiClient {
         onError: _onError,
       ),
     );
-
-    if (kDebugMode && Env.verboseLogging) {
-      _dio.interceptors.add(
-        LogInterceptor(
-            requestBody: true, responseBody: true, requestHeader: false),
-      );
-    }
   }
 
   final Dio _dio;
   final SecureStorage _storage;
   final SessionExpiredCallback? onSessionExpired;
+  final bool Function(String)? acceptsToken;
+
+  bool _closed = false;
+
+  void close() {
+    _closed = true;
+    _dio.close(force: true);
+  }
+
+  bool _accepts(String? token) =>
+      !_closed &&
+      token != null &&
+      token.isNotEmpty &&
+      (acceptsToken?.call(token) ?? true);
 
   /// In-flight refresh, so ten parallel 401s cause one refresh, not ten.
   Future<bool>? _refreshInFlight;
@@ -69,7 +76,7 @@ class ApiClient {
   ) async {
     if (!_unauthenticatedPaths.contains(options.path)) {
       final String? token = await _storage.readAccessToken();
-      if (token != null && token.isNotEmpty) {
+      if (_accepts(token)) {
         options.headers['Authorization'] = 'Bearer $token';
       }
     }
@@ -90,10 +97,30 @@ class ApiClient {
       return;
     }
 
-    final bool refreshed = await _refreshTokens();
+    final String? token = await _storage.readAccessToken();
+    if (!_accepts(token)) {
+      handler.next(error);
+      return;
+    }
+    final bool refreshed;
+    try {
+      // Another request may have already finished rotating this token.
+      refreshed = request.headers['Authorization'] != 'Bearer $token' ||
+          await _refreshTokens();
+    } on DioException catch (refreshError) {
+      // A timeout or service outage leaves the locally stored session intact.
+      handler.next(refreshError);
+      return;
+    }
     if (!refreshed) {
-      await _storage.clear();
-      onSessionExpired?.call();
+      if (!_closed && await _storage.readAccessToken() == token && !_closed) {
+        await _storage.clear();
+        if (!_closed) onSessionExpired?.call();
+      }
+      handler.next(error);
+      return;
+    }
+    if (_closed) {
       handler.next(error);
       return;
     }
@@ -101,7 +128,7 @@ class ApiClient {
     try {
       request.extra['retried'] = true;
       final String? token = await _storage.readAccessToken();
-      if (token != null) {
+      if (_accepts(token)) {
         request.headers['Authorization'] = 'Bearer $token';
       }
       final Response<dynamic> response = await _dio.fetch<dynamic>(request);
@@ -125,7 +152,9 @@ class ApiClient {
       // A bare Dio instance: the interceptors above must not recurse.
       final Response<dynamic> response = await Dio(
         BaseOptions(
-            baseUrl: Env.apiBaseUrl, connectTimeout: Env.connectTimeout),
+            baseUrl: _dio.options.baseUrl,
+            connectTimeout: Env.connectTimeout,
+            receiveTimeout: Env.receiveTimeout),
       ).post<dynamic>(
         '/api/v1/auth/refresh',
         data: <String, dynamic>{'refresh_token': refreshToken},
@@ -134,14 +163,21 @@ class ApiClient {
       final Map<String, dynamic> body = Map<String, dynamic>.from(
         response.data as Map<dynamic, dynamic>,
       );
+      final String accessToken = body['access_token'] as String;
+      if (!_accepts(accessToken) ||
+          await _storage.readRefreshToken() != refreshToken ||
+          _closed) return false;
       await _storage.saveTokens(
-        accessToken: body['access_token'] as String,
+        accessToken: accessToken,
         refreshToken: body['refresh_token'] as String,
         refreshExpiresAt: DateTime.tryParse('${body['refresh_expires_at']}'),
       );
       return true;
-    } on DioException {
-      return false;
+    } on DioException catch (error) {
+      if (<int>{400, 401, 403}.contains(error.response?.statusCode)) {
+        return false;
+      }
+      rethrow;
     }
   }
 

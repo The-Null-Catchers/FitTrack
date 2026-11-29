@@ -7,7 +7,7 @@ import { Card, CardBody, CardHeader, ErrorState, Skeleton } from "@/components/u
 import { api, type SystemHealth } from "@/lib/api";
 import { formatDateTime } from "@/lib/utils";
 
-const COMPONENTS: [keyof SystemHealth, string, string][] = [
+const COMPONENTS: ["api" | "database" | "redis" | "storage" | "worker", string, string][] = [
   ["api", "API", "Serving HTTP requests"],
   ["database", "PostgreSQL", "Primary datastore"],
   ["redis", "Redis", "Rate limiting, cache and job queue"],
@@ -64,7 +64,7 @@ export default function SystemPage() {
                     <p className="font-medium">{label}</p>
                     <p className="text-sm text-muted">{description}</p>
                   </div>
-                  <span className="text-sm tabular-nums text-muted">{String(data[key])}</span>
+                  <span className="text-sm tabular-nums text-muted">{data[key]}</span>
                 </div>
               ))}
         </CardBody>
@@ -73,6 +73,16 @@ export default function SystemPage() {
       {data ? (
         <Card>
           <CardHeader title="Runtime" />
+          <CardBody className="border-b">
+            <p className="text-sm font-medium">
+              {data.queued_jobs == null
+                ? "Queue unavailable"
+                : `${data.queued_jobs.toLocaleString()} waiting jobs`}
+            </p>
+            <p className="text-xs text-muted">
+              Counts jobs waiting in Redis. Scheduled and currently running jobs are not included.
+            </p>
+          </CardBody>
           <CardBody className="space-y-1.5 text-sm">
             <div className="flex justify-between border-b py-1.5">
               <span className="text-muted">Environment</span>

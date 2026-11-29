@@ -84,11 +84,8 @@ class WorkoutRepository {
   }
 
   /// Queue a finished workout for the next sync window.
-  Future<void> enqueueFinished(WorkoutSession session) => _outbox.enqueue(
-        clientUuid: session.localId,
-        entity: 'workout_session',
-        payload: session.toSyncPayload(),
-      );
+  Future<void> enqueueFinished(WorkoutSession session) =>
+      _outbox.enqueueFinishedWorkout(session.localId, session.toSyncPayload());
 
   /// What the user did with this exercise last time, for the "Previous" column.
   Future<PreviousPerformance?> previousPerformance(String exerciseId) async {
@@ -158,7 +155,6 @@ class WorkoutRepository {
   /// Discard an in-progress workout on both sides.
   Future<void> discard(WorkoutSession session) async {
     await clearActiveLocal();
-    await _outbox.discard(session.localId);
     if (session.id != null) {
       try {
         await _client

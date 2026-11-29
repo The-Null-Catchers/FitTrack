@@ -12,7 +12,12 @@ from app.core.config import settings
 
 
 def _engine_kwargs() -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"echo": settings.DB_ECHO, "pool_pre_ping": True, "future": True}
+    kwargs: dict[str, Any] = {
+        "echo": settings.DB_ECHO,
+        "pool_pre_ping": True,
+        "future": True,
+        "hide_parameters": True,
+    }
     if settings.DATABASE_URL.startswith("postgresql"):
         kwargs["pool_size"] = settings.DB_POOL_SIZE
         kwargs["max_overflow"] = settings.DB_MAX_OVERFLOW

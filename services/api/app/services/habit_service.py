@@ -137,7 +137,7 @@ async def _recompute_streak(db: AsyncSession, habit: Habit, *, today: date) -> N
 
 
 async def log(
-    db: AsyncSession, user: User, habit_id: uuid.UUID, data: HabitLogWrite
+    db: AsyncSession, user: User, habit_id: uuid.UUID, data: HabitLogWrite, *, commit: bool = True
 ) -> tuple[Habit, HabitLog]:
     habit = await get_habit(db, user, habit_id)
     entry = await db.scalar(
@@ -160,7 +160,10 @@ async def log(
 
     await db.flush()
     await _recompute_streak(db, habit, today=max(data.logged_on, date.today()))
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     await db.refresh(habit)
     await db.refresh(entry)
     return habit, entry

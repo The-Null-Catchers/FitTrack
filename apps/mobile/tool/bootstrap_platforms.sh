@@ -61,6 +61,27 @@ path.write_text(text[:index] + permissions + '\n    ' + text[index:])
 PY
 fi
 
+# Local HTTP is available only to debug builds. Keep account databases and
+# encrypted credentials out of Android Auto Backup.
+DEBUG_MANIFEST="android/app/src/debug/AndroidManifest.xml"
+python3 - "$MANIFEST" "$DEBUG_MANIFEST" <<'PYTHON'
+import pathlib
+import sys
+
+main, debug = map(pathlib.Path, sys.argv[1:])
+if main.is_file():
+    manifest = main.read_text()
+    if "android:allowBackup" not in manifest:
+        main.write_text(manifest.replace("<application", '<application android:allowBackup="false"', 1))
+if debug.is_file():
+    manifest = debug.read_text()
+    if "android:usesCleartextTraffic" not in manifest:
+        debug.write_text(manifest.replace(
+            "</manifest>",
+            '    <application android:usesCleartextTraffic="true"/>\n</manifest>',
+        ))
+PYTHON
+
 PLIST="ios/Runner/Info.plist"
 if [[ -f "$PLIST" ]] && ! grep -q 'NSCameraUsageDescription' "$PLIST"; then
   echo "Adding the iOS camera and photo-library usage descriptions…"

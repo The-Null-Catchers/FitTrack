@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Query, Request
@@ -14,7 +15,7 @@ from app.core.errors import AuthenticationError, PermissionError_
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models.enums import UserStatus
-from app.models.user import User
+from app.models.user import User, UserSession
 from app.schemas.common import PaginationParams
 
 bearer_scheme = HTTPBearer(auto_error=False, description="Access token")
@@ -33,17 +34,34 @@ async def get_current_user(
     payload = decode_token(credentials.credentials, expected_type="access")
     try:
         user_id = uuid.UUID(payload["sub"])
+        session_id = uuid.UUID(payload["sid"])
     except (KeyError, ValueError) as exc:
         raise AuthenticationError("That sign-in token isn't valid.") from exc
 
-    user = await db.scalar(select(User).where(User.id == user_id, User.is_deleted.is_(False)))
-    if user is None:
+    has_session = (
+        select(UserSession.id)
+        .where(
+            UserSession.user_id == User.id,
+            UserSession.id == session_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > datetime.now(UTC),
+        )
+        .exists()
+    )
+    result = await db.execute(
+        select(User, has_session).where(User.id == user_id, User.is_deleted.is_(False))
+    )
+    row = result.one_or_none()
+    if row is None:
         raise AuthenticationError("That account is no longer available.")
+    user, valid_session = row
     if user.status == UserStatus.SUSPENDED:
         raise PermissionError_(
             "This account has been suspended. Contact support if you think this is a mistake.",
             code="account_suspended",
         )
+    if not valid_session:
+        raise AuthenticationError("Your session has ended. Please sign in again.")
 
     request.state.user_id = str(user.id)
     return user

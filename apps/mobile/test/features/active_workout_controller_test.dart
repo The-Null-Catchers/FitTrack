@@ -327,7 +327,7 @@ void main() {
       expect(finished.durationSeconds, isNotNull);
 
       verify(() => repository.enqueueFinished(any())).called(1);
-      verify(() => repository.clearActiveLocal()).called(1);
+      verifyNever(() => repository.clearActiveLocal());
       verifyNever(() => repository.finishRemote(any()));
 
       final ActiveWorkoutState state = container.read(activeWorkoutProvider);
