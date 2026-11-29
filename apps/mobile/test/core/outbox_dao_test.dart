@@ -38,21 +38,23 @@ void main() {
       expect(pending.single.payload['weight_kg'], 82.4);
     });
 
-    test('re-queuing the same client id replaces rather than duplicates',
-        () async {
+    test('reusing a client ID preserves the original queued payload', () async {
       await outbox.enqueue(
         clientUuid: 'weight-1',
         entity: 'body_weight',
         payload: <String, dynamic>{'weight_kg': 82.4},
       );
-      await outbox.enqueue(
-        clientUuid: 'weight-1',
-        entity: 'body_weight',
-        payload: <String, dynamic>{'weight_kg': 81.9},
+      await expectLater(
+        outbox.enqueue(
+          clientUuid: 'weight-1',
+          entity: 'body_weight',
+          payload: <String, dynamic>{'weight_kg': 81.9},
+        ),
+        throwsStateError,
       );
 
       expect(await outbox.pendingCount(), 1);
-      expect((await outbox.pending()).single.payload['weight_kg'], 81.9);
+      expect((await outbox.pending()).single.payload['weight_kg'], 82.4);
     });
 
     test('preserves the order changes were made in', () async {
@@ -186,7 +188,7 @@ void main() {
     });
   });
 
-  group('sign-out', () {
+  group('account deletion', () {
     test('clears every local table', () async {
       await outbox.enqueue(
         clientUuid: 'op-1',

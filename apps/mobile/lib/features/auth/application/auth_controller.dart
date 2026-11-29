@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/database/app_database.dart';
+import '../../../core/demo/demo_mode.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/providers.dart';
+import '../../../core/storage/secure_storage.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_models.dart';
 
@@ -56,10 +55,13 @@ class AuthState {
 
 class AuthController extends StateNotifier<AuthState> {
   AuthController(this._ref) : super(const AuthState()) {
-    unawaited(restore());
+    _restoring = _restore();
   }
 
   final Ref _ref;
+  late final Future<void> _restoring;
+
+  Future<void> get restored => _restoring;
 
   AuthRepository get _repository => _ref.read(authRepositoryProvider);
 
@@ -67,33 +69,42 @@ class AuthController extends StateNotifier<AuthState> {
   ///
   /// A stored session with no connectivity still signs the user in: the app is
   /// offline-first, and the token is validated on the first successful call.
-  Future<void> restore() async {
-    if (!await _repository.hasStoredSession()) {
-      state = const AuthState(status: AuthStatus.unauthenticated);
+  Future<void> _restore() async {
+    final SecureStorage storage = _ref.read(secureStorageProvider);
+    final bool hasSession = await storage.hasSession;
+    final bool isDemo = _ref.read(isDemoProvider);
+    final String? token = hasSession ? await storage.readAccessToken() : null;
+    final String? account = SecureStorage.accountId(token);
+    await _ref.read(appDatabaseProvider).claimLegacyData(
+          isDemo && token == 'demo-access-token' ? 'demo' : account,
+        );
+    if (!hasSession || (!isDemo && account == null)) {
+      _signedOut();
       return;
     }
+    _ref.read(localAccountProvider.notifier).state = isDemo ? 'demo' : account;
 
     try {
       final AuthUser user = await _repository.currentUser();
-      state = AuthState(status: _statusFor(user), user: user);
+      if (mounted) _signedIn(user);
     } on ApiException catch (error) {
       if (error.isUnauthorized || error.isForbidden) {
-        await _clearLocalState();
-        state = const AuthState(status: AuthStatus.unauthenticated);
+        await storage.clear();
+        if (mounted) _signedOut();
         return;
       }
-      // Network failure: trust the stored session rather than locking the user
-      // out of an app that works offline.
-      state = const AuthState(status: AuthStatus.authenticated);
+      // A connection failure keeps the same account's local work available.
+      if (mounted) state = const AuthState(status: AuthStatus.authenticated);
     }
   }
 
   Future<bool> signIn({required String email, required String password}) async {
+    await _restoring;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final AuthSession session =
           await _repository.login(email: email, password: password);
-      state = AuthState(status: _statusFor(session.user), user: session.user);
+      _signedIn(session.user);
       return true;
     } on ApiException catch (error) {
       state = state.copyWith(isBusy: false, errorMessage: error.message);
@@ -107,6 +118,7 @@ class AuthController extends StateNotifier<AuthState> {
     required String fullName,
     String locale = 'en',
   }) async {
+    await _restoring;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final AuthSession session = await _repository.register(
@@ -115,7 +127,7 @@ class AuthController extends StateNotifier<AuthState> {
         fullName: fullName,
         locale: locale,
       );
-      state = AuthState(status: _statusFor(session.user), user: session.user);
+      _signedIn(session.user);
       return true;
     } on ApiException catch (error) {
       state = state.copyWith(isBusy: false, errorMessage: error.message);
@@ -148,18 +160,20 @@ class AuthController extends StateNotifier<AuthState> {
     state = state.copyWith(isBusy: true);
     try {
       await _repository.logout();
+    } on ApiException {
+      // Tokens are cleared locally even when the server is unreachable.
     } finally {
-      await _clearLocalState();
-      state = const AuthState(status: AuthStatus.unauthenticated);
+      _signedOut();
     }
   }
 
   Future<bool> deleteAccount({String? password}) async {
     state = state.copyWith(isBusy: true, clearError: true);
+    final String owner = _ref.read(localOwnerProvider);
     try {
       await _repository.deleteAccount(password: password);
-      await _clearLocalState();
-      state = const AuthState(status: AuthStatus.unauthenticated);
+      await _ref.read(appDatabaseProvider).clear(owner: owner);
+      _signedOut();
       return true;
     } on ApiException catch (error) {
       state = state.copyWith(isBusy: false, errorMessage: error.message);
@@ -167,19 +181,21 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
-  /// Called by the API client when a refresh token is rejected.
-  Future<void> handleSessionExpired() async {
-    await _clearLocalState();
+  /// Called by the API client after definitive rejection of the refresh token.
+  void handleSessionExpired() => _signedOut();
+
+  void _signedOut() {
     state = const AuthState(status: AuthStatus.unauthenticated);
+    _ref.read(localAccountProvider.notifier).state = null;
+  }
+
+  void _signedIn(AuthUser user) {
+    _ref.read(localAccountProvider.notifier).state =
+        _ref.read(isDemoProvider) ? 'demo' : user.id;
+    state = AuthState(status: _statusFor(user), user: user);
   }
 
   void clearError() => state = state.copyWith(clearError: true);
-
-  /// Local data belongs to the account that owned it — including unsynced work.
-  Future<void> _clearLocalState() async {
-    final AppDatabase database = _ref.read(appDatabaseProvider);
-    await database.clear();
-  }
 
   AuthStatus _statusFor(AuthUser user) => user.onboardingCompleted
       ? AuthStatus.authenticated
