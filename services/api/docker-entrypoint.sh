@@ -54,6 +54,7 @@ case "${1:-api}" in
     exec uvicorn app.main:app \
       --host 0.0.0.0 \
       --port 8000 \
+      --no-access-log \
       --workers "${WEB_CONCURRENCY:-2}" \
       --proxy-headers \
       --forwarded-allow-ips '*'

@@ -151,6 +151,11 @@ Two things are **not** mocked and behave identically either way:
 For real responses: `fly secrets set --app fittrack-api AI_PROVIDER=anthropic
 AI_API_KEY=<key>`. Nothing else changes.
 
+Transactional email uses SMTP when configured. Console delivery emits event
+metadata only. Use an isolated SMTP inbox to exercise verification and password
+reset. At the edge, exclude signed URL query strings from access logs and
+accept client IP forwarding only from trusted ingress.
+
 ## Known limits of this setup
 
 - **Single machine.** A Fly volume attaches to exactly one machine, and the

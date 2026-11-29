@@ -1,7 +1,7 @@
 """Push notification delivery.
 
-FCM credentials are optional: without them the console provider logs what
-would have been delivered, so notification scheduling stays testable.
+FCM credentials are optional. The console provider records delivery events
+without a device token or notification content.
 """
 
 from __future__ import annotations
@@ -42,13 +42,7 @@ class ConsolePushProvider(PushProvider):
     name = "console"
 
     async def send(self, message: PushMessage) -> bool:
-        logger.info(
-            "push.sent",
-            provider="console",
-            title=message.title,
-            body=message.body,
-            data=message.data,
-        )
+        logger.info("push.simulated", provider="console")
         return True
 
 
