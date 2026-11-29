@@ -540,7 +540,9 @@ class DemoApiAdapter implements HttpClientAdapter {
     if (sub.isEmpty) {
       if (method == 'POST') {
         final Map<String, dynamic> requested = _asMap(body);
-        final String id = requested['client_uuid'] as String? ?? _id();
+        final String id = requested['client_uuid'] as String? ??
+            requested['id'] as String? ??
+            _id();
         final Map<String, dynamic>? existing =
             _asMap(_store.map('session_details'))[id] as Map<String, dynamic>?;
         if (existing != null) return existing;
@@ -615,10 +617,14 @@ class DemoApiAdapter implements HttpClientAdapter {
     };
     return (entries as List<dynamic>? ?? const <dynamic>[]).map((dynamic item) {
       final Map<String, dynamic> row = _asMap(item);
-      final Object? exercise = row['exercise'] ?? catalogue[row['exercise_id']];
-      if (exercise == null) {
-        throw _DemoError(422, 'unknown_exercise', 'Unknown exercise');
-      }
+      final String id = row['exercise_id'] as String? ?? '';
+      final Object exercise = row['exercise'] ??
+          catalogue[id] ??
+          <String, dynamic>{
+            'id': id,
+            'name': 'Exercise unavailable',
+            'name_ar': 'التمرين غير متاح',
+          };
       return <String, dynamic>{...row, 'exercise': exercise};
     }).toList();
   }
@@ -645,6 +651,7 @@ class DemoApiAdapter implements HttpClientAdapter {
       'id': full['id'],
       'name': full['name'] ?? (_isArabic ? 'تمرين' : 'Workout'),
       'name_ar': full['name_ar'],
+      'status': full['status'],
       'started_at': full['started_at'],
       'completed_at': full['completed_at'],
       'duration_seconds': full['duration_seconds'],
