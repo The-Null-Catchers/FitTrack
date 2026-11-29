@@ -493,5 +493,7 @@
   "privacyRestoreDone": "Training data restored.",
   "privacyRestoreInvalid": "This FitTrack backup is invalid or incomplete.",
   "privacyRestoreConflict": "Choose an account with no training records.",
-  "privacyRestoreFailed": "Could not restore the backup. Try again."
+  "privacyRestoreFailed": "Could not restore the backup. Try again.",
+  "workoutRestPause": "Pause rest timer",
+  "workoutRestResume": "Resume rest timer"
 }

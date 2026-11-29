@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fittrack/core/database/app_database.dart';
 import 'package:fittrack/core/database/cache_dao.dart';
 import 'package:fittrack/core/database/outbox_dao.dart';
@@ -154,6 +156,94 @@ void main() {
       expect(operation['payload'], <String, dynamic>{'weight_kg': 82.4});
       expect(operation['client_updated_at'], isA<String>());
     });
+  });
+
+  test('later batches drain while malformed acknowledgments retain their rows',
+      () async {
+    for (int index = 0; index < 126; index++) {
+      await outbox.enqueue(
+        clientUuid: 'water-$index',
+        entity: 'water_log',
+        payload: <String, dynamic>{'amount_ml': 250},
+      );
+    }
+    final List<OutboxEntry> first = await outbox.pending(limit: 50);
+    Map<String, dynamic> applied(OutboxEntry entry) => <String, dynamic>{
+          'client_uuid': entry.clientUuid,
+          'entity': entry.entity,
+          'status': 'applied',
+        };
+    final List<OutboxEntry> acknowledged = await outbox.applyResults(
+      first,
+      <Object>[
+        applied(first[0]),
+        applied(first[0]),
+        applied(first[1])..['entity'] = 'meal',
+        applied(first[2])..['status'] = 'conflict',
+        for (final OutboxEntry entry in first.skip(3)) applied(entry),
+      ],
+    );
+    expect(acknowledged.length, 47);
+    expect(await outbox.failedCount(), 1);
+    final List<OutboxEntry> second =
+        await outbox.pending(limit: 50, afterId: first.last.id);
+    expect(second.length, 50);
+    await outbox.applyResults(second, second.map(applied).toList());
+    final List<OutboxEntry> last =
+        await outbox.pending(limit: 50, afterId: second.last.id);
+    expect(last.length, 26);
+    await outbox.applyResults(last, last.map(applied).toList());
+    expect(await outbox.pendingCount(), 2);
+    await outbox.retryFailed();
+    expect(await outbox.pendingCount(), 3);
+    expect(await outbox.failedCount(), 0);
+  });
+
+  test('SQLite version 1 keeps queued entries with the known account',
+      () async {
+    final Directory directory =
+        await Directory.systemTemp.createTemp('fittrack_schema_v1');
+    addTearDown(() => directory.delete(recursive: true));
+    final String path = '${directory.path}/fittrack.db';
+    final Database old = await databaseFactory.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (Database db, int _) async {
+          await db.execute(
+            'CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, '
+            'client_uuid TEXT UNIQUE, entity TEXT, operation TEXT, payload TEXT, '
+            'created_at TEXT, attempts INTEGER, last_error TEXT, status TEXT)',
+          );
+          await db.execute(
+              'CREATE INDEX idx_outbox_status ON outbox (status, created_at)');
+          await db.execute(
+              'CREATE TABLE cache (key TEXT PRIMARY KEY, payload TEXT, updated_at TEXT)');
+          await db.execute(
+              'CREATE TABLE active_session (id INTEGER PRIMARY KEY, client_uuid TEXT, payload TEXT, updated_at TEXT)');
+        },
+      ),
+    );
+    await old.insert('outbox', <String, Object?>{
+      'client_uuid': 'legacy-queued-workout',
+      'entity': 'workout_session',
+      'operation': 'create',
+      'payload': '{"total_sets":2}',
+      'created_at': '2026-01-01T00:00:00Z',
+      'attempts': 0,
+      'status': 'pending',
+    });
+    await old.close();
+
+    final AppDatabase upgraded = await AppDatabase.open(path: path);
+    addTearDown(upgraded.close);
+    await upgraded.claimLegacyData('first-account');
+    await upgraded.claimLegacyData('second-account');
+    final OutboxEntry migrated =
+        (await OutboxDao(upgraded, owner: 'first-account').pending()).single;
+    expect(migrated.payload['total_sets'], 2);
+    expect(
+        await OutboxDao(upgraded, owner: 'second-account').pendingCount(), 0);
   });
 
   group('cache', () {

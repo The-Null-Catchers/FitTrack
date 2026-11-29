@@ -539,13 +539,20 @@ class DemoApiAdapter implements HttpClientAdapter {
     final String sub = p.length > 1 ? p[1] : '';
     if (sub.isEmpty) {
       if (method == 'POST') {
+        final Map<String, dynamic> requested = _asMap(body);
+        final String id = requested['client_uuid'] as String? ?? _id();
+        final Map<String, dynamic>? existing =
+            _asMap(_store.map('session_details'))[id] as Map<String, dynamic>?;
+        if (existing != null) return existing;
         final Map<String, dynamic> started = <String, dynamic>{
-          ..._asMap(body),
-          'id': _asMap(body)['id'] ?? _id(),
-          'started_at': _asMap(body)['started_at'] ?? _now(),
+          ...requested,
+          'id': id,
+          'status': 'in_progress',
+          'started_at': requested['started_at'] ?? _now(),
           'completed_at': null,
-          'exercises': _asMap(body)['exercises'] ?? <dynamic>[],
+          'exercises': _hydrateWorkoutExercises(requested['exercises']),
         };
+        await _store.putInMap('session_details', id, started);
         return started;
       }
       final List<Map<String, dynamic>> all = _store.list('workout_sessions');
@@ -557,10 +564,14 @@ class DemoApiAdapter implements HttpClientAdapter {
     final String action = p.length > 2 ? p[2] : '';
 
     if (action == 'finish') {
+      final Map<String, dynamic> requested = _asMap(body);
       final Map<String, dynamic> finished = <String, dynamic>{
-        ..._asMap(body),
+        ..._asMap(_asMap(_store.map('session_details'))[id]),
+        ...requested,
         'id': id,
-        'completed_at': _now(),
+        'status': 'completed',
+        'completed_at': requested['completed_at'] ?? _now(),
+        'exercises': _hydrateWorkoutExercises(requested['exercises']),
       };
       final List<Map<String, dynamic>> all = _store.list('workout_sessions');
       all.removeWhere((Map<String, dynamic> e) => e['id'] == id);
@@ -594,6 +605,22 @@ class DemoApiAdapter implements HttpClientAdapter {
             );
     if (found.isEmpty) throw _DemoError(404, 'not_found', 'Unknown session');
     return found;
+  }
+
+  List<Map<String, dynamic>> _hydrateWorkoutExercises(Object? entries) {
+    final Map<Object?, Map<String, dynamic>> catalogue =
+        <Object?, Map<String, dynamic>>{
+      for (final Map<String, dynamic> item in _store.list('exercises'))
+        item['id']: item,
+    };
+    return (entries as List<dynamic>? ?? const <dynamic>[]).map((dynamic item) {
+      final Map<String, dynamic> row = _asMap(item);
+      final Object? exercise = row['exercise'] ?? catalogue[row['exercise_id']];
+      if (exercise == null) {
+        throw _DemoError(422, 'unknown_exercise', 'Unknown exercise');
+      }
+      return <String, dynamic>{...row, 'exercise': exercise};
+    }).toList();
   }
 
   /// Trim a finished session down to the fields the history list shows.

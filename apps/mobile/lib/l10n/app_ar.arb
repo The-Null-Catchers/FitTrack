@@ -493,5 +493,7 @@
   "privacyRestoreDone": "تمت استعادة بيانات التدريب.",
   "privacyRestoreInvalid": "النسخة الاحتياطية غير صالحة أو غير مكتملة.",
   "privacyRestoreConflict": "اختر حسابًا خاليًا من سجلات التدريب.",
-  "privacyRestoreFailed": "تعذّرت استعادة النسخة الاحتياطية. حاول مرة أخرى."
+  "privacyRestoreFailed": "تعذّرت استعادة النسخة الاحتياطية. حاول مرة أخرى.",
+  "workoutRestPause": "إيقاف مؤقت لمؤقت الراحة",
+  "workoutRestResume": "استئناف مؤقت الراحة"
 }
