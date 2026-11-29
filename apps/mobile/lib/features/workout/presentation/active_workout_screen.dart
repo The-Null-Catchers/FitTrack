@@ -87,6 +87,7 @@ class _ActiveWorkoutScreenState extends ConsumerState<ActiveWorkoutScreen> {
       canPop: true,
       child: Scaffold(
         appBar: AppBar(
+          titleSpacing: 0,
           leading: IconButton(
             onPressed: () => context.pop(),
             tooltip: l10n.t('actionClose'),

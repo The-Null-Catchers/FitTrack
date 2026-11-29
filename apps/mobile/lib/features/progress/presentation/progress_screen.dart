@@ -104,32 +104,45 @@ class ProgressScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                              child: StatTile(
-                            label: l10n.t('navWorkout'),
-                            value: '${data.totalWorkouts}',
-                          )),
-                          Expanded(
-                              child: StatTile(
-                            label: l10n.t('workoutTotalVolume'),
-                            value: Units.volume(
-                              data.totalVolumeKg,
-                              imperial: imperial,
+                      LayoutBuilder(
+                        builder:
+                            (BuildContext context, BoxConstraints constraints) {
+                          final int columns =
+                              constraints.maxWidth >= 450 ? 4 : 2;
+                          const double gap = AppSpacing.md;
+                          final double width =
+                              (constraints.maxWidth - gap * (columns - 1)) /
+                                  columns;
+                          final List<StatTile> stats = <StatTile>[
+                            StatTile(
+                              label: l10n.t('navWorkout'),
+                              value: '${data.totalWorkouts}',
                             ),
-                          )),
-                          Expanded(
-                              child: StatTile(
-                            label: l10n.t('workoutTotalSets'),
-                            value: '${data.totalSets}',
-                          )),
-                          Expanded(
-                              child: StatTile(
-                            label: l10n.t('progressRecords'),
-                            value: '${data.personalRecords}',
-                          )),
-                        ],
+                            StatTile(
+                              label: l10n.t('workoutTotalVolume'),
+                              value: Units.volume(
+                                data.totalVolumeKg,
+                                imperial: imperial,
+                              ),
+                            ),
+                            StatTile(
+                              label: l10n.t('workoutTotalSets'),
+                              value: '${data.totalSets}',
+                            ),
+                            StatTile(
+                              label: l10n.t('progressRecords'),
+                              value: '${data.personalRecords}',
+                            ),
+                          ];
+                          return Wrap(
+                            spacing: gap,
+                            runSpacing: gap,
+                            children: <Widget>[
+                              for (final StatTile stat in stats)
+                                SizedBox(width: width, child: stat),
+                            ],
+                          );
+                        },
                       ),
                       if (data.summary != null) ...<Widget>[
                         const SizedBox(height: AppSpacing.lg),
