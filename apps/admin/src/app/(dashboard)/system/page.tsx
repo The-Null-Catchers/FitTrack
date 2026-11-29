@@ -77,10 +77,10 @@ export default function SystemPage() {
             <p className="text-sm font-medium">
               {data.queued_jobs == null
                 ? "Queue unavailable"
-                : `${data.queued_jobs.toLocaleString()} queue entries`}
+                : `${data.queued_jobs.toLocaleString()} waiting jobs`}
             </p>
             <p className="text-xs text-muted">
-              Includes scheduled jobs and jobs currently running.
+              Counts jobs waiting in Redis. Scheduled and currently running jobs are not included.
             </p>
           </CardBody>
           <CardBody className="space-y-1.5 text-sm">

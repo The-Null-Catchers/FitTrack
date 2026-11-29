@@ -24,6 +24,7 @@ from app.services import exercise_service, program_service, workout_service
 class BackupExercise(ExerciseCreate):
     id: str
     is_deleted: bool
+    deleted_at: datetime | None = None
 
 
 class CatalogueExercise(APIModel):
@@ -79,22 +80,33 @@ async def restore(db: AsyncSession, user: User, backup: TrainingBackup) -> dict[
 
     exercises: dict[str, str] = {}
     catalogue = {item.slug: item.id for item in backup.exercise_catalogue}
+    deleted_catalogue_exercises: list[Exercise] = []
     if catalogue:
-        public = await db.execute(
-            select(Exercise.slug, Exercise.id).where(
+        public = await db.scalars(
+            select(Exercise).where(
                 Exercise.slug.in_(catalogue),
                 Exercise.is_public.is_(True),
-                Exercise.is_deleted.is_(False),
             )
         )
-        exercises.update({catalogue[row.slug]: str(row.id) for row in public})
+        for exercise in public:
+            exercises[catalogue[exercise.slug]] = str(exercise.id)
+            if exercise.is_deleted:
+                # Temporarily expose the row inside this transaction so the
+                # normal program/workout validators can retain historical
+                # references. It is hidden again before the transaction commits.
+                deleted_catalogue_exercises.append(exercise)
+                exercise.is_deleted = False
+        await db.flush()
 
     total_custom = 0
+    deleted_custom_exercises: list[tuple[Exercise, datetime | None]] = []
     for source in backup.custom_exercises:
-        if source.is_deleted:
-            continue
+        # Clone deleted custom exercises too: old programs and workouts still
+        # reference them. They are hidden again after all records are restored.
         restored = await exercise_service.create(db, source, user=user, commit=False)
         exercises[source.id] = str(restored.id)
+        if source.is_deleted:
+            deleted_custom_exercises.append((restored, source.deleted_at))
         total_custom += 1
 
     def exercise_id(source_id: str) -> str:
@@ -157,6 +169,14 @@ async def restore(db: AsyncSession, user: User, backup: TrainingBackup) -> dict[
         )
         await workout_service.finish(db, started.id, user, finish, commit=False)
         total_workouts += 1
+
+    # Preserve soft-deletion state after validators have resolved every
+    # historical program and workout reference.
+    for exercise in deleted_catalogue_exercises:
+        exercise.is_deleted = True
+    for exercise, deleted_at in deleted_custom_exercises:
+        exercise.is_deleted = True
+        exercise.deleted_at = deleted_at or datetime.now(UTC)
 
     user.locale = backup.account.locale
     await db.commit()
