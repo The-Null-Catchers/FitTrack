@@ -43,13 +43,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (loading || !user) {
     return (
       <main className="grid min-h-screen place-items-center">
-        <p className="text-sm text-muted">Checking your session…</p>
+        <p role="status" className="text-sm text-muted">
+          Checking your session…
+        </p>
       </main>
     );
   }
 
   return (
     <div className="flex min-h-screen">
+      <a
+        href="#admin-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:z-10 focus:bg-surface focus:p-3"
+      >
+        Skip to content
+      </a>
       <aside className="hidden w-60 shrink-0 border-r bg-surface lg:flex lg:flex-col">
         <div className="flex items-center gap-2 border-b px-5 py-4">
           <span className="grid h-8 w-8 place-items-center rounded bg-primary text-primary-foreground">
@@ -93,7 +101,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-4 border-b bg-surface px-5 py-3">
           {/* Compact navigation for narrow screens. */}
-          <nav className="flex gap-1 overflow-x-auto lg:hidden" aria-label="Main">
+          <nav className="flex min-w-0 flex-1 gap-1 overflow-x-auto lg:hidden" aria-label="Main">
             {NAVIGATION.map(({ href, label, icon: Icon }) => {
               const active = pathname === href || pathname.startsWith(`${href}/`);
               return (
@@ -112,11 +120,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               );
             })}
           </nav>
-          <div className="hidden lg:block" />
-          <ThemeToggle />
+          <div className="flex shrink-0 items-center gap-1">
+            <ThemeToggle />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="lg:hidden"
+              aria-label="Sign out"
+              onClick={signOut}
+            >
+              <LogOut className="h-4 w-4" aria-hidden />
+            </Button>
+          </div>
         </header>
 
-        <main className="flex-1 space-y-6 p-5 lg:p-8">{children}</main>
+        <main id="admin-content" tabIndex={-1} className="flex-1 space-y-6 p-4 sm:p-5 lg:p-8">
+          {children}
+        </main>
       </div>
     </div>
   );

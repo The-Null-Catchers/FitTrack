@@ -424,14 +424,18 @@ async def finish(
         session = await get_for_user(db, session_id, user)
 
     completed_at = data.completed_at or datetime.now(UTC)
+    if completed_at.tzinfo is None:
+        completed_at = completed_at.replace(tzinfo=UTC)
     started_at = session.started_at
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=UTC)
 
     session.status = SessionStatus.COMPLETED
     session.completed_at = completed_at
-    session.duration_seconds = data.duration_seconds or max(
-        0, int((completed_at - started_at).total_seconds())
+    session.duration_seconds = (
+        data.duration_seconds
+        if data.duration_seconds is not None
+        else max(0, int((completed_at - started_at).total_seconds()))
     )
     if data.notes is not None:
         session.notes = data.notes
