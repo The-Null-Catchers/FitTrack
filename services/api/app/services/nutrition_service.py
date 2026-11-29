@@ -294,7 +294,9 @@ async def recompute_day(db: AsyncSession, user: User, on: date) -> DailyNutritio
     return row
 
 
-async def create_meal(db: AsyncSession, user: User, data: MealCreate) -> Meal:
+async def create_meal(
+    db: AsyncSession, user: User, data: MealCreate, *, commit: bool = True
+) -> Meal:
     if data.client_uuid:
         existing = await db.scalar(
             select(Meal)
@@ -332,7 +334,10 @@ async def create_meal(db: AsyncSession, user: User, data: MealCreate) -> Meal:
     await db.refresh(meal, ["items"])
     _rollup_meal(meal)
     await recompute_day(db, user, data.logged_on)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return await get_meal(db, user, meal.id)
 
 
@@ -396,7 +401,9 @@ async def list_meals(
     return list(rows)
 
 
-async def log_water(db: AsyncSession, user: User, data: WaterLogWrite) -> int:
+async def log_water(
+    db: AsyncSession, user: User, data: WaterLogWrite, *, commit: bool = True
+) -> int:
     if data.client_uuid:
         existing = await db.scalar(
             select(WaterLog).where(
@@ -405,7 +412,10 @@ async def log_water(db: AsyncSession, user: User, data: WaterLogWrite) -> int:
         )
         if existing is not None:
             day = await recompute_day(db, user, data.logged_on)
-            await db.commit()
+            if commit:
+                await db.commit()
+            else:
+                await db.flush()
             return day.water_ml
 
     db.add(
@@ -418,7 +428,10 @@ async def log_water(db: AsyncSession, user: User, data: WaterLogWrite) -> int:
     )
     await db.flush()
     day = await recompute_day(db, user, data.logged_on)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return day.water_ml
 
 
