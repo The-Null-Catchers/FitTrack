@@ -147,6 +147,8 @@ void main() {
     // it and the load never returns.
     TestWidgetsFlutterBinding.ensureInitialized();
     await _loadFonts();
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
   });
 
   for (final String language in <String>['ar', 'en']) {
@@ -188,8 +190,6 @@ void main() {
             'fittrack.locale': language,
             'fittrack.onboarding_seen': true,
           });
-          sqfliteFfiInit();
-          databaseFactory = databaseFactoryFfi;
 
           // Everything here touches the real file system, the real SQLite
           // engine and the bundled asset, so it has to run outside the test's
@@ -198,7 +198,8 @@ void main() {
           ProviderContainer? built;
           await tester.runAsync(() async {
             final AppDatabase database =
-                await AppDatabase.open(path: inMemoryDatabasePath);
+                await AppDatabase.open(path: '${tmp.path}/fittrack.db');
+            addTearDown(database.close);
             built = ProviderContainer(
               overrides: <Override>[
                 appDatabaseProvider.overrideWithValue(database),
@@ -254,7 +255,10 @@ void main() {
           await tester.runAsync(() async {
             final Map<String, dynamic> payload = await container
                 .read(apiClientProvider)
-                .get<Map<String, dynamic>>('/api/v1/exercises');
+                .get<Map<String, dynamic>>(
+              '/api/v1/exercises',
+              query: <String, dynamic>{'query': 'bench press'},
+            );
             final List<dynamic> catalogue = payload['items'] as List<dynamic>;
             final Exercise exercise = catalogue
                 .map((dynamic item) =>
