@@ -86,6 +86,7 @@ class SessionStartRequest(APIModel):
     program_id: str | None = None
     day_id: str | None = None
     name: str | None = Field(None, min_length=1, max_length=160)
+    name_ar: str | None = Field(None, min_length=1, max_length=160)
     started_at: datetime | None = None
     #: Offline clients send their locally generated id so replays are idempotent.
     client_uuid: str | None = Field(None, max_length=64)
@@ -126,6 +127,7 @@ class PersonalRecordRead(APIModel):
 class SessionSummary(APIModel):
     id: str
     name: str
+    name_ar: str | None = None
     status: SessionStatus
     started_at: datetime
     completed_at: datetime | None

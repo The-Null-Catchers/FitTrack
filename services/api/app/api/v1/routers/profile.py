@@ -19,7 +19,7 @@ from app.schemas.user import (
     UserRead,
     UserUpdate,
 )
-from app.services import user_service
+from app.services import training_restore, user_service
 from app.storage import PUBLIC, build_key, get_storage, validate_upload
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -112,8 +112,18 @@ async def export_data(db: DbSession, user: CurrentUser) -> Response:
     return Response(
         content=json.dumps(payload, indent=2),
         media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="fittrack-export-{user.id}.json"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="fittrack-export-{user.id}.json"',
+            "Cache-Control": "private, no-store",
+        },
     )
+
+
+@router.post("/restore-training", summary="Restore training data into a clean account")
+async def restore_training(
+    payload: training_restore.TrainingBackup, db: DbSession, user: CurrentUser
+) -> dict[str, int]:
+    return await training_restore.restore(db, user, payload)
 
 
 @router.get("/statistics", summary="Counts of everything stored for this account")

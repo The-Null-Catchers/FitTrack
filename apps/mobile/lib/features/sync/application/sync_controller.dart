@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/database/cache_dao.dart';
 import '../../../core/database/outbox_dao.dart';
 import '../../../core/demo/demo_mode.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/providers.dart';
+import '../../auth/application/auth_controller.dart';
 
 /// What the sync indicator is showing.
 ///
@@ -56,145 +58,124 @@ class SyncState {
 /// operation carries the `client_uuid` the server uses as an idempotency key,
 /// so replaying a batch after a half-failed push is safe by construction.
 class SyncController extends StateNotifier<SyncState> {
-  SyncController(this._ref) : super(const SyncState()) {
+  SyncController(this._ref, this._outbox, this._client, this._cache)
+      : super(const SyncState()) {
     unawaited(refreshCounts());
-
-    // Sync as soon as the device comes back online.
     _ref.listen<bool>(isOnlineProvider, (bool? previous, bool online) {
-      if (online && (previous ?? false) == false) {
+      if (online && previous == false) {
         unawaited(sync());
-      }
-      if (!online) {
+      } else if (!online) {
         state = state.copyWith(status: SyncStatus.offline);
       }
     });
   }
 
   final Ref _ref;
-  bool _isSyncing = false;
+  final OutboxDao _outbox;
+  final ApiClient _client;
+  final CacheDao _cache;
+  Future<void>? _syncing;
 
-  OutboxDao get _outbox => _ref.read(outboxDaoProvider);
-
-  ApiClient get _client => _ref.read(apiClientProvider);
-
-  /// How many operations are pushed in one request.
   static const int batchSize = 50;
 
   Future<void> refreshCounts() async {
-    state = state.copyWith(
-      pendingCount: await _outbox.pendingCount(),
-      failedCount: await _outbox.failedCount(),
-    );
+    final int pending = await _outbox.pendingCount();
+    final int failed = await _outbox.failedCount();
+    if (mounted)
+      state = state.copyWith(pendingCount: pending, failedCount: failed);
   }
 
-  Future<void> sync() async {
-    if (_isSyncing) return;
-    // Demo mode has no server. Pushing at one would either fail or, worse,
-    // appear to succeed and leave the user believing their data is backed up.
-    // Demo changes are already durable in the local store, so there is
-    // nothing to push.
+  Future<void> sync() => _syncing ??= _drain().whenComplete(() {
+        _syncing = null;
+      });
+
+  Future<void> _drain() async {
     if (_ref.read(isDemoProvider)) {
       state = state.copyWith(status: SyncStatus.disabled, clearError: true);
       return;
     }
+    if (!_ref.read(authControllerProvider).isSignedIn ||
+        _ref.read(localAccountProvider) == null) return;
     if (!_ref.read(isOnlineProvider)) {
       state = state.copyWith(status: SyncStatus.offline);
-      return;
-    }
-
-    final List<OutboxEntry> pending = await _outbox.pending(limit: batchSize);
-    if (pending.isEmpty) {
       await refreshCounts();
-      state = state.copyWith(status: SyncStatus.idle, clearError: true);
       return;
     }
 
-    _isSyncing = true;
-    state = state.copyWith(status: SyncStatus.syncing, clearError: true);
-
+    int afterId = 0;
     try {
-      final Map<String, dynamic> body =
-          await _client.post<Map<String, dynamic>>(
-        '/api/v1/sync/push',
-        data: <String, dynamic>{
-          'operations': pending
-              .map((OutboxEntry entry) => entry.toSyncOperation())
-              .toList(),
-        },
-      );
-
-      for (final dynamic raw
-          in (body['results'] as List<dynamic>? ?? const <dynamic>[])) {
-        final Map<String, dynamic> result =
-            Map<String, dynamic>.from(raw as Map<dynamic, dynamic>);
-        final String clientUuid = result['client_uuid'] as String;
-        final String status = result['status'] as String;
-
-        if (status == 'applied' || status == 'duplicate') {
-          await _outbox.markSynced(clientUuid);
-        } else {
-          await _outbox.markFailed(
-            clientUuid,
-            '${result['message'] ?? 'Sync failed'}',
-          );
+      while (mounted) {
+        if (!_ref.read(isOnlineProvider)) {
+          state = state.copyWith(status: SyncStatus.offline);
+          return;
         }
+        final List<OutboxEntry> pending =
+            await _outbox.pending(limit: batchSize, afterId: afterId);
+        if (!mounted || pending.isEmpty) break;
+
+        state = state.copyWith(status: SyncStatus.syncing, clearError: true);
+        final Map<String, dynamic> body =
+            await _client.post<Map<String, dynamic>>(
+          '/api/v1/sync/push',
+          data: <String, dynamic>{
+            'operations': pending
+                .map((OutboxEntry entry) => entry.toSyncOperation())
+                .toList(),
+          },
+        );
+        final List<OutboxEntry> acknowledged =
+            await _outbox.applyResults(pending, body['results']);
+        if (!mounted) return;
+        if (acknowledged.isNotEmpty) {
+          state = state.copyWith(lastSyncedAt: DateTime.now());
+        }
+        if (acknowledged
+            .any((OutboxEntry entry) => entry.entity == 'workout_session')) {
+          await _cache.delete(CacheDao.workoutHistoryKey);
+          await _cache.delete(CacheDao.dashboardKey);
+          await _cache.delete(CacheDao.recordsKey);
+          if (!mounted) return;
+          _ref.read(workoutSyncRevisionProvider.notifier).state++;
+        }
+        // Each entry gets at most one attempt per pass. A partial response
+        // leaves its missing entries queued without blocking later batches.
+        afterId = pending.last.id;
       }
 
       await refreshCounts();
-
-      final int stillFailed = await _outbox.failedCount();
-      final bool acknowledgedSomething =
-          await _outbox.pendingCount() < pending.length;
-
-      // Only claim a successful sync when the server actually took something.
-      if (acknowledgedSomething) {
-        await _ref.read(appPreferencesProvider).setLastSyncAt(DateTime.now());
-      }
-      state = state.copyWith(
-        status: stillFailed > 0 ? SyncStatus.failed : SyncStatus.idle,
-        lastSyncedAt:
-            acknowledgedSomething ? DateTime.now() : state.lastSyncedAt,
-      );
-
-      // More work queued than one batch: keep going — but only if this round
-      // actually drained something. A server that acknowledges nothing would
-      // otherwise put this into an endless loop over the same batch.
-      final int remaining = await _outbox.pendingCount();
-      if (remaining > 0 && acknowledgedSomething) {
-        _isSyncing = false;
-        await sync();
-        return;
-      }
-      if (remaining > 0) {
+      if (mounted) {
         state = state.copyWith(
-          status: SyncStatus.failed,
-          lastError: 'The server acknowledged none of the queued changes.',
+          status: state.hasPendingWork ? SyncStatus.failed : SyncStatus.idle,
+          clearError: true,
         );
       }
     } on ApiException catch (error) {
-      state = state.copyWith(
-        status: error.isConnectivity ? SyncStatus.offline : SyncStatus.failed,
-        lastError: error.message,
-      );
-    } finally {
-      _isSyncing = false;
+      await refreshCounts();
+      if (mounted) {
+        state = state.copyWith(
+          status: error.isConnectivity ? SyncStatus.offline : SyncStatus.failed,
+          lastError: error.message,
+        );
+      }
     }
   }
 
   /// Re-queue everything that was parked after repeated failures.
   Future<void> retryFailed() async {
+    await _syncing;
+    if (!mounted) return;
     await _outbox.retryFailed();
     await refreshCounts();
-    await sync();
-  }
-
-  Future<void> discard(String clientUuid) async {
-    await _outbox.discard(clientUuid);
-    await refreshCounts();
+    if (mounted) await sync();
   }
 }
 
 final StateNotifierProvider<SyncController, SyncState> syncProvider =
     StateNotifierProvider<SyncController, SyncState>(
-  (Ref ref) => SyncController(ref),
+  (Ref ref) => SyncController(
+    ref,
+    ref.watch(outboxDaoProvider),
+    ref.watch(apiClientProvider),
+    ref.watch(cacheDaoProvider),
+  ),
 );

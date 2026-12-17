@@ -7,6 +7,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi.responses import RedirectResponse
 
 from app.core.deps import CurrentUser, DbSession
 from app.core.rate_limit import upload_rate_limit
@@ -30,6 +31,7 @@ from app.schemas.body import (
 from app.schemas.common import TimeRange
 from app.schemas.exercise import ExerciseSummary
 from app.services import analytics_service, body_service, goal_service
+from app.storage import get_storage
 
 router = APIRouter(prefix="/progress", tags=["progress"])
 
@@ -185,6 +187,15 @@ async def compare_photos(
     before_id: uuid.UUID, after_id: uuid.UUID, db: DbSession, user: CurrentUser
 ) -> PhotoComparison:
     return PhotoComparison(**await body_service.compare_photos(db, user, before_id, after_id))
+
+
+@router.get("/photos/{photo_id}/download", summary="Download a private progress photo")
+async def download_photo(photo_id: uuid.UUID, db: DbSession, user: CurrentUser) -> RedirectResponse:
+    photo = await body_service.get_photo(db, user, photo_id)
+    return RedirectResponse(
+        get_storage().signed_url(photo.storage_key),
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.patch("/photos/{photo_id}", response_model=ProgressPhotoRead, summary="Edit photo details")

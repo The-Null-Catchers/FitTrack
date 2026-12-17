@@ -17,6 +17,7 @@ final Provider<ProgressRepository> progressRepositoryProvider =
 
 final FutureProvider<DashboardData> dashboardProvider =
     FutureProvider<DashboardData>((Ref ref) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref.watch(progressRepositoryProvider).dashboard();
 });
 
@@ -36,6 +37,7 @@ final FutureProvider<ChartData> weightChartProvider =
 
 final FutureProvider<ChartData> volumeChartProvider =
     FutureProvider<ChartData>((Ref ref) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref
       .watch(progressRepositoryProvider)
       .volumeChart(ref.watch(chartRangeProvider));
@@ -50,6 +52,7 @@ final FutureProvider<ChartData> nutritionChartProvider =
 
 final FutureProvider<TrainingOverview> trainingOverviewProvider =
     FutureProvider<TrainingOverview>((Ref ref) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref
       .watch(progressRepositoryProvider)
       .overview(ref.watch(chartRangeProvider));
@@ -76,12 +79,14 @@ final FutureProviderFamily<List<ProgressPhoto>, String?>
 
 final FutureProvider<List<Exercise>> trainedExercisesProvider =
     FutureProvider<List<Exercise>>((Ref ref) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref.watch(progressRepositoryProvider).trainedExercises();
 });
 
 final FutureProviderFamily<ExerciseProgress, String> exerciseProgressProvider =
     FutureProvider.family<ExerciseProgress, String>(
         (Ref ref, String exerciseId) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref
       .watch(progressRepositoryProvider)
       .exerciseProgress(exerciseId, ref.watch(chartRangeProvider));

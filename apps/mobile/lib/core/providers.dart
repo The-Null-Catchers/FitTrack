@@ -32,16 +32,36 @@ final Provider<AppPreferences> appPreferencesProvider =
 final Provider<SecureStorage> secureStorageProvider =
     Provider<SecureStorage>((Ref ref) => SecureStorage());
 
+/// The scope is an authenticated user ID, the bundled demo, or signed-out.
+final StateProvider<String?> localAccountProvider =
+    StateProvider<String?>((Ref ref) => null);
+
+final Provider<String> localOwnerProvider = Provider<String>((Ref ref) {
+  if (ref.watch(isDemoProvider)) return 'demo';
+  return ref.watch(localAccountProvider) ?? 'signed-out';
+});
+
 final Provider<OutboxDao> outboxDaoProvider =
-    Provider<OutboxDao>((Ref ref) => OutboxDao(ref.watch(appDatabaseProvider)));
+    Provider<OutboxDao>((Ref ref) => OutboxDao(
+          ref.watch(appDatabaseProvider),
+          owner: ref.watch(localOwnerProvider),
+        ));
 
 final Provider<CacheDao> cacheDaoProvider =
-    Provider<CacheDao>((Ref ref) => CacheDao(ref.watch(appDatabaseProvider)));
+    Provider<CacheDao>((Ref ref) => CacheDao(
+          ref.watch(appDatabaseProvider),
+          owner: ref.watch(localOwnerProvider),
+        ));
 
 final Provider<ActiveSessionDao> activeSessionDaoProvider =
-    Provider<ActiveSessionDao>(
-  (Ref ref) => ActiveSessionDao(ref.watch(appDatabaseProvider)),
-);
+    Provider<ActiveSessionDao>((Ref ref) => ActiveSessionDao(
+          ref.watch(appDatabaseProvider),
+          owner: ref.watch(localOwnerProvider),
+        ));
+
+/// Refresh mounted workout views after the server accepts queued workouts.
+final StateProvider<int> workoutSyncRevisionProvider =
+    StateProvider<int>((Ref ref) => 0);
 
 final Provider<ConnectivityService> connectivityServiceProvider =
     Provider<ConnectivityService>((Ref ref) => ConnectivityService());
@@ -55,6 +75,7 @@ final StreamProvider<bool> connectivityProvider =
 });
 
 final Provider<bool> isOnlineProvider = Provider<bool>((Ref ref) {
+  if (ref.watch(isDemoProvider)) return true;
   return ref.watch(connectivityProvider).maybeWhen(
         data: (bool online) => online,
         orElse: () => true,
@@ -81,11 +102,16 @@ final Provider<ApiClient> apiClientProvider = Provider<ApiClient>((Ref ref) {
           PlatformDispatcher.instance.locale.languageCode,
     );
   }
-  return ApiClient(
+  final String? account = ref.watch(localAccountProvider);
+  final ApiClient client = ApiClient(
+    acceptsToken: (String token) =>
+        SecureStorage.accountId(token) == account && account != null,
     storage: ref.watch(secureStorageProvider),
     onSessionExpired: () =>
         ref.read(sessionExpiredTickProvider.notifier).state++,
   );
+  ref.onDispose(client.close);
+  return client;
 });
 
 // --- device preferences ----------------------------------------------------

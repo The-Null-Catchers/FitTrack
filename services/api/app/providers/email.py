@@ -1,7 +1,7 @@
 """Transactional email.
 
-The console provider lets the whole auth flow be exercised locally without an
-SMTP account — verification and reset links are printed to the log.
+The console provider records a delivery event without recipient or content.
+Use SMTP when the recipient needs a verification or reset link.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class ConsoleEmailProvider(EmailProvider):
     name = "console"
 
     async def send(self, *, to: str, subject: str, body: str, html: str | None = None) -> None:
-        logger.info("email.sent", provider="console", to=to, subject=subject, body=body)
+        logger.info("email.simulated", provider="console")
 
 
 class SMTPEmailProvider(EmailProvider):
@@ -53,7 +53,7 @@ class SMTPEmailProvider(EmailProvider):
                 server.send_message(message)
 
         await asyncio.to_thread(_send)
-        logger.info("email.sent", provider="smtp", to=to, subject=subject)
+        logger.info("email.sent", provider="smtp")
 
 
 @lru_cache

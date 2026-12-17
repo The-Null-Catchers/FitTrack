@@ -12,7 +12,7 @@ from typing import Any
 from arq import cron
 
 from app.core.logging import configure_logging, get_logger
-from app.jobs.queue import redis_settings
+from app.jobs.queue import WORKER_HEARTBEAT_KEY, redis_settings
 from app.jobs.tasks import (
     cleanup_expired_records,
     close_stale_sessions,
@@ -66,4 +66,6 @@ class WorkerSettings:
 
     max_jobs = 10
     job_timeout = 300
+    health_check_key = WORKER_HEARTBEAT_KEY
+    health_check_interval = 30
     keep_result = 3600

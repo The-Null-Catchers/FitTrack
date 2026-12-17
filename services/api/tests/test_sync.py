@@ -233,3 +233,113 @@ async def test_sync_only_ever_touches_the_callers_own_data(client, db, auth_head
 
     mine = await client.get("/api/v1/progress/weights", headers=auth_headers)
     assert [w["weight_kg"] for w in mine.json()] == [70.0]
+
+
+async def test_failed_workout_rolls_back_start_and_later_operations_continue(
+    client, auth_headers, program
+):
+    day = program["days"][0]
+    exercise_id = day["exercises"][0]["exercise_id"]
+    failed = {
+        "client_uuid": "atomic-workout-0001",
+        "entity": "workout_session",
+        "payload": {
+            "program_id": program["id"],
+            "day_id": day["id"],
+            "name": "Synthetic push day",
+            "name_ar": "تمرين الدفع التجريبي",
+            "exercises": [
+                {
+                    "exercise_id": "11111111-1111-4111-8111-111111111111",
+                    "sets": [{"set_number": 1, "weight_kg": 35, "reps": 5, "is_completed": True}],
+                }
+            ],
+        },
+    }
+    later = {
+        "client_uuid": "atomic-water-0001",
+        "entity": "water_log",
+        "payload": {"logged_on": str(date.today()), "amount_ml": 300},
+    }
+    result = await client.post(
+        "/api/v1/sync/push", json={"operations": [failed, later]}, headers=auth_headers
+    )
+    assert [op["status"] for op in result.json()["results"]] == ["failed", "applied"]
+
+    active = await client.get("/api/v1/workout-sessions/active", headers=auth_headers)
+    assert active.json() is None
+
+    failed["payload"]["exercises"][0]["exercise_id"] = exercise_id
+    retry = await client.post(
+        "/api/v1/sync/push", json={"operations": [failed, later, failed]}, headers=auth_headers
+    )
+    assert [op["status"] for op in retry.json()["results"]] == [
+        "applied",
+        "duplicate",
+        "duplicate",
+    ]
+    history = (await client.get("/api/v1/workout-sessions", headers=auth_headers)).json()
+    assert history["items"][0]["name_ar"] == "تمرين الدفع التجريبي"
+    assert history["items"][0]["total_volume_kg"] == 175
+
+    failed["payload"]["exercises"][0]["sets"][0]["weight_kg"] = 50
+    conflict = await client.post(
+        "/api/v1/sync/push", json={"operations": [failed]}, headers=auth_headers
+    )
+    assert conflict.json()["results"][0]["status"] == "conflict"
+    workout = await client.get(
+        f"/api/v1/workout-sessions/{history['items'][0]['id']}", headers=auth_headers
+    )
+    assert workout.json()["exercises"][0]["sets"][0]["weight_kg"] == 35
+
+
+async def test_concurrent_replay_commits_only_one_mutation(tmp_path):
+    import asyncio
+
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.models import Base
+    from app.models.nutrition import WaterLog
+    from app.models.sync import SyncOperation
+    from app.models.user import User
+    from app.schemas.sync import SyncPushRequest
+    from app.services.sync_service import push
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'sync.sqlite3'}")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+        async with session_factory() as db:
+            user = User(email="concurrent@example.test", full_name="Concurrent Sync")
+            db.add(user)
+            await db.commit()
+            user_id = user.id
+
+        data = SyncPushRequest(
+            operations=[
+                {
+                    "client_uuid": "concurrent-water-0001",
+                    "entity": "water_log",
+                    "payload": {"logged_on": str(date.today()), "amount_ml": 275},
+                }
+            ]
+        )
+
+        async def attempt():
+            async with session_factory() as db:
+                return await push(db, await db.get(User, user_id), data)
+
+        first, second = await asyncio.gather(attempt(), attempt())
+        assert sorted(item["results"][0]["status"] for item in (first, second)) == [
+            "applied",
+            "duplicate",
+        ]
+
+        async with session_factory() as db:
+            assert await db.scalar(select(func.count()).select_from(WaterLog)) == 1
+            assert await db.scalar(select(func.count()).select_from(SyncOperation)) == 1
+    finally:
+        await engine.dispose()

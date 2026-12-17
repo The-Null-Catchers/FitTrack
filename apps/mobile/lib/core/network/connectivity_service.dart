@@ -13,8 +13,10 @@ class ConnectivityService {
 
   final Connectivity _connectivity;
 
-  Stream<bool> get onStatusChange =>
-      _connectivity.onConnectivityChanged.map(_isOnline).distinct();
+  Stream<bool> get onStatusChange async* {
+    yield await isOnline;
+    yield* _connectivity.onConnectivityChanged.map(_isOnline).distinct();
+  }
 
   Future<bool> get isOnline async =>
       _isOnline(await _connectivity.checkConnectivity());

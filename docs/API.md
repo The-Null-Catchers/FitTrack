@@ -102,8 +102,25 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
 | PUT | `/profile/nutrition-targets` | A manual value pins the targets. |
 | POST | `/profile/nutrition-targets/use-estimate` | Explicitly re-adopt the estimate. |
 | POST | `/profile/avatar` | `multipart/form-data`. |
-| GET | `/profile/export` | Full JSON export, `Content-Disposition: attachment`. |
+| GET | `/profile/export` | Version 2 JSON export with an attachment filename. |
+| POST | `/profile/restore-training` | Import completed workouts, custom exercises and programs into the authenticated account if it has no training records. |
 | GET | `/profile/statistics` | Counts of everything stored. |
+
+The export includes account preferences, fitness profile, workouts with exercises
+and sets, personal records, programs with days and prescriptions, custom
+exercises and public catalogue references, body logs, meal items and custom
+foods, water, habits and logs, goals, notification preferences and progress
+photo metadata. Photo download paths require owner authentication before
+redirecting to an expiring URL. The export carries no photo bytes, private
+storage keys, session credentials, delivery tokens or AI conversations.
+
+Training restore expects a version 2 export. It maps shared exercises by slug
+and issues destination IDs for custom exercises, program days and workouts.
+Imported programs start as drafts. Personal records are recalculated from the
+sets. The destination adopts the backup's language preference. Other account
+data and deleted or unfinished workout drafts stay outside this restore
+workflow. A malformed backup returns 422 and a destination with training
+records returns 409. Training writes roll back together on failure.
 
 ## Exercises
 
@@ -237,14 +254,21 @@ model.
 }
 ```
 
-Each result comes back as `applied`, `duplicate`, `conflict` or `failed`, with a
-message. One failing operation does not abort the batch.
+Each result is `applied`, `duplicate`, `conflict` or `failed`. Applied rows
+and their receipts commit together. The server scopes operation IDs to each
+account. Reusing an applied ID with a different payload returns a conflict
+when the receipt has a fingerprint. Receipts created by older versions retain
+their original deduplication behavior.
 
-Supported entities: `workout_session`, `body_weight`, `body_measurement`,
-`meal`, `water_log`, `habit_log`.
+Supported entities include `workout_session`, `body_weight`,
+`body_measurement`, `meal`, `water_log` and `habit_log`. A workout completion
+carries the full exercise and set snapshot. Direct start may already have
+registered the same session. A completed session with different set values
+returns a conflict and keeps the stored history.
 
-When pulling, URL-encode the `since` timestamp — a `+` in a query string is a
-space. Use the `server_time` from the previous pull as the next `since`.
+URL-encode `since` for pull requests. Advance to `server_time` only when
+`has_more` is false. Capped responses have no continuation cursor. Flutter
+refreshes completed history and progress through their regular endpoints.
 
 ## Admin
 

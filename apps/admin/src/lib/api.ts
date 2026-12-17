@@ -254,6 +254,7 @@ export type SystemHealth = {
   redis: string;
   storage: string;
   worker: string;
+  queued_jobs: number | null;
   version: string;
   environment: string;
   uptime_seconds: number;

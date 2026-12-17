@@ -118,7 +118,9 @@ async def _build_day_exercises(
         )
 
 
-async def create(db: AsyncSession, user: User, data: ProgramCreate) -> WorkoutProgram:
+async def create(
+    db: AsyncSession, user: User, data: ProgramCreate, *, commit: bool = True
+) -> WorkoutProgram:
     program = WorkoutProgram(
         user_id=user.id,
         name=data.name,
@@ -147,7 +149,10 @@ async def create(db: AsyncSession, user: User, data: ProgramCreate) -> WorkoutPr
         await db.flush()
         await _build_day_exercises(db, day, day_data.exercises, user=user)
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return await get_for_user(db, program.id, user)
 
 

@@ -24,9 +24,10 @@ class CachedDocument {
 /// Every list and detail screen reads from here first, which is what makes the
 /// app usable on a cold start with no connection.
 class CacheDao {
-  const CacheDao(this._database);
+  const CacheDao(this._database, {this.owner = AppDatabase.legacyOwner});
 
   final AppDatabase _database;
+  final String owner;
 
   Database get _db => _database.raw;
 
@@ -49,6 +50,7 @@ class CacheDao {
     await _db.insert(
       AppDatabase.cacheTable,
       <String, Object?>{
+        'owner': owner,
         'key': key,
         'payload': json.encode(payload),
         'updated_at': DateTime.now().toIso8601String(),
@@ -60,8 +62,8 @@ class CacheDao {
   Future<CachedDocument?> read(String key) async {
     final List<Map<String, Object?>> rows = await _db.query(
       AppDatabase.cacheTable,
-      where: 'key = ?',
-      whereArgs: <Object?>[key],
+      where: 'owner = ? AND key = ?',
+      whereArgs: <Object?>[owner, key],
       limit: 1,
     );
     if (rows.isEmpty) return null;
@@ -80,14 +82,14 @@ class CacheDao {
 
   Future<void> delete(String key) async {
     await _db.delete(AppDatabase.cacheTable,
-        where: 'key = ?', whereArgs: <Object?>[key]);
+        where: 'owner = ? AND key = ?', whereArgs: <Object?>[owner, key]);
   }
 
   Future<void> deletePrefix(String prefix) async {
     await _db.delete(
       AppDatabase.cacheTable,
-      where: 'key LIKE ?',
-      whereArgs: <Object?>['$prefix%'],
+      where: 'owner = ? AND key LIKE ?',
+      whereArgs: <Object?>[owner, '$prefix%'],
     );
   }
 }

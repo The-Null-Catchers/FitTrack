@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/database/cache_dao.dart';
+import '../../../core/providers.dart';
+
 /// Rest timer state.
 ///
 /// The countdown is derived from wall-clock deadlines rather than a tick
@@ -61,18 +64,30 @@ class RestTimerState {
 }
 
 class RestTimerController extends StateNotifier<RestTimerState> {
-  RestTimerController() : super(const RestTimerState());
+  RestTimerController({DateTime Function()? now, CacheDao? cache})
+      : _now = now ?? DateTime.now,
+        _cache = cache,
+        super(const RestTimerState()) {
+    restored = _restore();
+  }
 
+  static const String _cacheKey = 'workout.rest-timer';
+
+  final DateTime Function() _now;
+  final CacheDao? _cache;
+  late final Future<void> restored;
   Timer? _ticker;
   DateTime? _endsAt;
   int _pausedRemaining = 0;
+  bool _changed = false;
 
-  /// Fires once when the countdown reaches zero.
+  /// Fires once when the countdown reaches zero while the app is running.
   VoidCallback? onFinished;
 
-  void start(int seconds, {String? exerciseName, String? exerciseNameAr}) {
+  Future<void> start(int seconds,
+      {String? exerciseName, String? exerciseNameAr}) async {
     if (seconds <= 0) return;
-    _endsAt = DateTime.now().add(Duration(seconds: seconds));
+    _endsAt = _now().add(Duration(seconds: seconds));
     state = RestTimerState(
       isRunning: true,
       totalSeconds: seconds,
@@ -81,6 +96,56 @@ class RestTimerController extends StateNotifier<RestTimerState> {
       exerciseNameAr: exerciseNameAr,
     );
     _startTicker();
+    await _save();
+  }
+
+  Future<void> _restore() async {
+    final CacheDao? cache = _cache;
+    if (cache == null) return;
+    final CachedDocument? saved = await cache.read(_cacheKey);
+    if (saved == null || !mounted || _changed) return;
+    final Map<String, dynamic> data = saved.asMap;
+    _endsAt = DateTime.tryParse('${data['ends_at']}');
+    _pausedRemaining = data['paused_remaining'] as int? ?? 0;
+    final bool paused = data['paused'] == true;
+    final int remaining = paused ? _pausedRemaining : _remaining;
+    if (remaining <= 0) {
+      _endsAt = null;
+      await _save();
+      return;
+    }
+    state = RestTimerState(
+      isRunning: !paused,
+      isPaused: paused,
+      totalSeconds: data['total_seconds'] as int,
+      remainingSeconds: remaining,
+      exerciseName: data['exercise_name'] as String?,
+      exerciseNameAr: data['exercise_name_ar'] as String?,
+    );
+    if (!paused) _startTicker();
+  }
+
+  Future<void> _save() async {
+    _changed = true;
+    final CacheDao? cache = _cache;
+    if (cache == null) return;
+    if (!state.isActive) {
+      await cache.delete(_cacheKey);
+      return;
+    }
+    await cache.write(_cacheKey, <String, dynamic>{
+      'ends_at': _endsAt?.toUtc().toIso8601String(),
+      'paused': state.isPaused,
+      'paused_remaining': _pausedRemaining,
+      'total_seconds': state.totalSeconds,
+      'exercise_name': state.exerciseName,
+      'exercise_name_ar': state.exerciseNameAr,
+    });
+  }
+
+  int get _remaining {
+    final int micros = _endsAt?.difference(_now()).inMicroseconds ?? 0;
+    return micros <= 0 ? 0 : (micros + 999999) ~/ 1000000;
   }
 
   void _startTicker() {
@@ -89,13 +154,13 @@ class RestTimerController extends StateNotifier<RestTimerState> {
   }
 
   void _tick() {
-    final DateTime? endsAt = _endsAt;
-    if (endsAt == null) return;
-
-    final int remaining = endsAt.difference(DateTime.now()).inSeconds;
+    if (!state.isRunning) return;
+    final int remaining = _remaining;
     if (remaining <= 0) {
       _ticker?.cancel();
+      _endsAt = null;
       state = state.copyWith(remainingSeconds: 0, isRunning: false);
+      unawaited(_save());
       unawaited(HapticFeedback.mediumImpact());
       onFinished?.call();
       return;
@@ -106,15 +171,24 @@ class RestTimerController extends StateNotifier<RestTimerState> {
   void pause() {
     if (!state.isRunning) return;
     _ticker?.cancel();
-    _pausedRemaining = state.remainingSeconds;
-    state = state.copyWith(isRunning: false, isPaused: true);
+    _pausedRemaining = _remaining;
+    if (_pausedRemaining == 0) {
+      _tick();
+      return;
+    }
+    _endsAt = null;
+    state = state.copyWith(
+        isRunning: false, isPaused: true, remainingSeconds: _pausedRemaining);
+    unawaited(_save());
   }
 
   void resume() {
     if (!state.isPaused) return;
-    _endsAt = DateTime.now().add(Duration(seconds: _pausedRemaining));
+    _endsAt = _now().add(Duration(seconds: _pausedRemaining));
     state = state.copyWith(isRunning: true, isPaused: false);
     _startTicker();
+    _tick();
+    unawaited(_save());
   }
 
   void adjust(int deltaSeconds) {
@@ -125,22 +199,23 @@ class RestTimerController extends StateNotifier<RestTimerState> {
         remainingSeconds: _pausedRemaining,
         totalSeconds: (state.totalSeconds + deltaSeconds).clamp(1, 3600),
       );
+      unawaited(_save());
       return;
     }
-    final DateTime base = _endsAt ?? DateTime.now();
+    final DateTime base = _endsAt ?? _now();
     _endsAt = base.add(Duration(seconds: deltaSeconds));
-    final int remaining =
-        _endsAt!.difference(DateTime.now()).inSeconds.clamp(0, 3600);
     state = state.copyWith(
-      remainingSeconds: remaining,
       totalSeconds: (state.totalSeconds + deltaSeconds).clamp(1, 3600),
     );
+    _tick();
+    unawaited(_save());
   }
 
   void skip() {
     _ticker?.cancel();
     _endsAt = null;
     state = const RestTimerState();
+    unawaited(_save());
   }
 
   /// Recompute after the app returns from the background.
@@ -159,5 +234,9 @@ class RestTimerController extends StateNotifier<RestTimerState> {
 final StateNotifierProvider<RestTimerController, RestTimerState>
     restTimerProvider =
     StateNotifierProvider<RestTimerController, RestTimerState>(
-  (Ref ref) => RestTimerController(),
+  (Ref ref) => RestTimerController(
+    cache: ref.watch(localAccountProvider) == null
+        ? null
+        : ref.watch(cacheDaoProvider),
+  ),
 );

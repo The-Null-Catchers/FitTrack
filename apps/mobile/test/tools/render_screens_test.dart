@@ -25,6 +25,10 @@ import 'package:fittrack/core/theme/app_theme.dart';
 import 'package:fittrack/core/utils/units.dart';
 import 'package:fittrack/features/auth/application/auth_controller.dart';
 
+import 'package:fittrack/features/exercises/domain/exercise.dart';
+import 'package:fittrack/features/workout/application/workout_controller.dart';
+import 'package:fittrack/features/workout/domain/workout_models.dart';
+
 /// Renders the real screens, in demo mode, and writes them out as PNGs.
 ///
 /// This is a tool rather than an assertion: it exists because reading Arabic
@@ -143,16 +147,26 @@ void main() {
     // it and the load never returns.
     TestWidgetsFlutterBinding.ensureInitialized();
     await _loadFonts();
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
   });
 
   for (final String language in <String>['ar', 'en']) {
     for (final Size size in <Size>[
       const Size(412, 915),
-      const Size(320, 480)
+      const Size(360, 640),
+      const Size(320, 480),
     ]) {
       testWidgets(
         'render $language at ${size.width.toInt()}x${size.height.toInt()}',
         (WidgetTester tester) async {
+          final void Function(FlutterErrorDetails)? onError =
+              FlutterError.onError;
+          FlutterError.onError = (FlutterErrorDetails details) {
+            debugPrint(details.toString());
+            onError?.call(details);
+          };
+          addTearDown(() => FlutterError.onError = onError);
           final Directory out = Directory(
             '$outRoot/$language-${size.width.toInt()}x${size.height.toInt()}',
           )..createSync(recursive: true);
@@ -176,8 +190,6 @@ void main() {
             'fittrack.locale': language,
             'fittrack.onboarding_seen': true,
           });
-          sqfliteFfiInit();
-          databaseFactory = databaseFactoryFfi;
 
           // Everything here touches the real file system, the real SQLite
           // engine and the bundled asset, so it has to run outside the test's
@@ -186,7 +198,8 @@ void main() {
           ProviderContainer? built;
           await tester.runAsync(() async {
             final AppDatabase database =
-                await AppDatabase.open(path: inMemoryDatabasePath);
+                await AppDatabase.open(path: '${tmp.path}/fittrack.db');
+            addTearDown(database.close);
             built = ProviderContainer(
               overrides: <Override>[
                 appDatabaseProvider.overrideWithValue(database),
@@ -203,6 +216,7 @@ void main() {
                   email: 'demo@fittrack.app',
                   password: 'demo',
                 );
+            await built!.read(activeWorkoutProvider.notifier).restored;
           });
           stage('signed in');
           final ProviderContainer container = built!;
@@ -229,9 +243,48 @@ void main() {
           for (final _Shot shot in shots) {
             router.go(shot.location);
             await _settle(tester);
+            expect(tester.takeException(), isNull, reason: shot.name);
             await _write(tester, boundaryKey, '${out.path}/${shot.name}.png');
             stage('wrote ${shot.name}');
           }
+
+          stage('opening active workout');
+          final ActiveWorkoutController workout =
+              container.read(activeWorkoutProvider.notifier);
+          WorkoutSession? session;
+          await tester.runAsync(() async {
+            final Map<String, dynamic> payload = await container
+                .read(apiClientProvider)
+                .get<Map<String, dynamic>>(
+              '/api/v1/exercises',
+              query: <String, dynamic>{'query': 'bench press'},
+            );
+            final List<dynamic> catalogue = payload['items'] as List<dynamic>;
+            final Exercise exercise = catalogue
+                .map((dynamic item) =>
+                    Exercise.fromJson(item as Map<String, dynamic>))
+                .firstWhere(
+                    (Exercise item) => item.trackingType == 'weight_reps');
+            session = await workout.start(exercises: <Exercise>[exercise]);
+          });
+          router.go('/active-workout');
+          await _settle(tester);
+          expect(tester.takeException(), isNull);
+          await _write(tester, boundaryKey, '${out.path}/active-workout.png');
+
+          final SessionExercise movement = session!.exercises.first;
+          await tester.runAsync(() async {
+            await workout.completeSet(
+              movement.localId,
+              movement.sets.first.localId,
+              weightKg: 42.5,
+              reps: 8,
+            );
+          });
+          await _settle(tester);
+          expect(tester.takeException(), isNull);
+          await _write(tester, boundaryKey, '${out.path}/rest-timer.png');
+          await tester.pumpWidget(const SizedBox.shrink());
         },
         skip: outRoot == null,
         timeout: const Timeout(Duration(minutes: 5)),
@@ -245,12 +298,14 @@ void main() {
 Future<void> _loadFonts() async {
   final String flutterRoot =
       Platform.environment['FLUTTER_ROOT'] ?? '/opt/flutter';
+  final String fontDir = Platform.environment['FITTRACK_SCREENSHOT_FONT_DIR'] ??
+      '/usr/share/fonts/truetype/dejavu';
   final Map<String, List<String>> families = <String, List<String>>{
     // Covers Arabic as well as Latin; the phone's own font is not available
     // to the test renderer.
     'DejaVuSans': <String>[
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+      '$fontDir/DejaVuSans.ttf',
+      '$fontDir/DejaVuSans-Bold.ttf',
     ],
     // Otherwise every icon draws as an empty box.
     'MaterialIcons': <String>[
@@ -261,7 +316,8 @@ Future<void> _loadFonts() async {
     final FontLoader loader = FontLoader(entry.key);
     for (final String path in entry.value) {
       final File file = File(path);
-      if (!file.existsSync()) continue;
+      if (!file.existsSync())
+        throw StateError('Missing screenshot font: $path');
       final Uint8List bytes = file.readAsBytesSync();
       loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
     }

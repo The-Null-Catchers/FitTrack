@@ -58,8 +58,8 @@ class ShellScreen extends ConsumerWidget {
           // is the normal, expected state, so the offline warning would be noise.
           if (isDemo)
             const DemoBanner()
-          else if (!isOnline)
-            OfflineBanner(pendingChanges: sync.pendingCount),
+          else if (!isOnline || sync.status == SyncStatus.offline)
+            OfflineBanner(pendingChanges: sync.pendingCount + sync.failedCount),
           Expanded(child: child),
           if (activeWorkout != null && location != '/active-workout')
             _ActiveWorkoutBar(session: activeWorkout),

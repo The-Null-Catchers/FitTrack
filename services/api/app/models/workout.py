@@ -37,6 +37,7 @@ class WorkoutSession(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin)
     )
 
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    name_ar: Mapped[str | None] = mapped_column(String(160), default=None)
     status: Mapped[str] = mapped_column(
         String(16), default=SessionStatus.IN_PROGRESS, nullable=False, index=True
     )

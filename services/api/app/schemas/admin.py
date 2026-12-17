@@ -97,6 +97,7 @@ class SystemHealth(APIModel):
     redis: str
     storage: str
     worker: str
+    queued_jobs: int | None = None
     version: str
     environment: str
     uptime_seconds: float

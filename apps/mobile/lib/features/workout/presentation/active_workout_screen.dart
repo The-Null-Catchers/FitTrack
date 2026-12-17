@@ -10,9 +10,11 @@ import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/units.dart';
+import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/fit_card.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../exercises/domain/exercise.dart';
+import '../../sync/application/sync_controller.dart';
 import '../application/workout_controller.dart';
 import '../domain/workout_models.dart';
 import 'widgets/rest_timer_bar.dart';
@@ -72,7 +74,7 @@ class _ActiveWorkoutScreenState extends ConsumerState<ActiveWorkoutScreen> {
         body: EmptyStateView(
           icon: Icons.fitness_center_rounded,
           title: l10n.t('workoutNoExercises'),
-          message: l10n.t('workoutNoExercisesBody'),
+          message: l10n.t(state.errorMessage ?? 'workoutNoExercisesBody'),
           action: FilledButton(
             onPressed: () => context.goNamed(Routes.workout),
             child: Text(l10n.t('workoutStart')),
@@ -85,6 +87,7 @@ class _ActiveWorkoutScreenState extends ConsumerState<ActiveWorkoutScreen> {
       canPop: true,
       child: Scaffold(
         appBar: AppBar(
+          titleSpacing: 0,
           leading: IconButton(
             onPressed: () => context.pop(),
             tooltip: l10n.t('actionClose'),
@@ -204,9 +207,14 @@ class _ActiveWorkoutScreenState extends ConsumerState<ActiveWorkoutScreen> {
   Future<void> _finish(BuildContext context) async {
     final WorkoutSession? finished =
         await ref.read(activeWorkoutProvider.notifier).finish();
-    if (finished != null && context.mounted) {
-      context.pushReplacementNamed(Routes.workoutSummary);
+    if (!context.mounted) return;
+    if (finished == null) {
+      final String? error = ref.read(activeWorkoutProvider).errorMessage;
+      if (error != null) AppToast.error(context, context.l10n.t(error));
+      return;
     }
+    unawaited(ref.read(syncProvider.notifier).refreshCounts());
+    context.pushReplacementNamed(Routes.workoutSummary);
   }
 }
 

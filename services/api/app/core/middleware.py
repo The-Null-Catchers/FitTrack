@@ -39,7 +39,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             logger.info(
                 "http.request",
                 method=request.method,
-                path=request.url.path,
+                path="/media/[redacted]"
+                if request.url.path.startswith("/media/")
+                else request.url.path,
                 status=response.status_code,
                 duration_ms=duration_ms,
                 user_id=getattr(request.state, "user_id", None),

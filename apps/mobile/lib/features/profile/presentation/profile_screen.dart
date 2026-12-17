@@ -223,9 +223,9 @@ class ProfileScreen extends ConsumerWidget {
                 // usual "up to date" row would claim the data is backed up
                 // somewhere, so say plainly that it is on this device only.
                 if (isDemo)
-                  const _SettingRow(
+                  _SettingRow(
                     icon: Icons.cloud_off_outlined,
-                    label: 'Sync unavailable — saved on this device only',
+                    label: l10n.t('syncDemoOnly'),
                     enabled: false,
                   )
                 else
@@ -238,6 +238,9 @@ class ProfileScreen extends ConsumerWidget {
                             'count': sync.pendingCount + sync.failedCount,
                           })
                         : l10n.t('syncUpToDate'),
+                    subtitle: sync.status == SyncStatus.failed
+                        ? l10n.t('syncRetryMessage')
+                        : null,
                     onTap: () => ref.read(syncProvider.notifier).retryFailed(),
                   ),
               ],
@@ -280,7 +283,7 @@ class ProfileScreen extends ConsumerWidget {
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
         title: Text(l10n.t('authSignOut')),
-        content: Text(l10n.t('syncUpToDate')),
+        content: Text(l10n.t('signOutLocalWork')),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -395,11 +398,13 @@ class _SettingRow extends StatelessWidget {
     required this.icon,
     required this.label,
     this.onTap,
+    this.subtitle,
     this.enabled = true,
   });
 
   final IconData icon;
   final String label;
+  final String? subtitle;
   final VoidCallback? onTap;
 
   /// A disabled row states a fact rather than offering an action: it is
@@ -424,11 +429,19 @@ class _SettingRow extends StatelessWidget {
             Icon(icon, size: 20, color: tint),
             const SizedBox(width: AppSpacing.lg),
             Expanded(
-              child: Text(
-                label,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: enabled ? null : tint,
-                    ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: enabled ? null : tint,
+                        ),
+                  ),
+                  if (subtitle != null)
+                    Text(subtitle!,
+                        style: Theme.of(context).textTheme.bodySmall),
+                ],
               ),
             ),
             if (enabled) const Icon(Icons.chevron_right_rounded),
@@ -524,8 +537,8 @@ class _DemoSectionState extends ConsumerState<_DemoSection> {
   }
 
   Future<void> _leave() async {
-    await ref.read(demoControllerProvider.notifier).disable();
     await ref.read(authControllerProvider.notifier).signOut();
+    await ref.read(demoControllerProvider.notifier).disable();
   }
 
   @override

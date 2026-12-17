@@ -111,6 +111,7 @@ async def test_logout_revokes_the_session(client, db, user, auth_headers):
         select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
     )
     assert list(live) == []
+    assert (await client.get("/api/v1/profile", headers=auth_headers)).status_code == 401
 
 
 async def test_forgot_password_never_reveals_whether_the_account_exists(client, user):

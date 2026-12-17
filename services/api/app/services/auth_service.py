@@ -9,7 +9,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.errors import AuthenticationError, ConflictError, NotFoundError, ValidationError
+from app.core.errors import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    PermissionError_,
+    ValidationError,
+)
 from app.core.logging import get_logger
 from app.core.security import (
     create_token,
@@ -217,7 +223,7 @@ async def refresh(
     """
     token_hash = fingerprint(refresh_token)
     session = await db.scalar(
-        select(UserSession).where(UserSession.refresh_token_hash == token_hash)
+        select(UserSession).where(UserSession.refresh_token_hash == token_hash).with_for_update()
     )
     if session is None:
         raise AuthenticationError("Please sign in again.", code="invalid_refresh_token")
@@ -254,6 +260,9 @@ async def refresh(
     )
     if user is None:
         raise AuthenticationError("That account is no longer available.")
+
+    if user.status == UserStatus.SUSPENDED:
+        raise PermissionError_("This account has been suspended.", code="account_suspended")
 
     session.revoked_at = now
     session.last_used_at = now

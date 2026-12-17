@@ -26,7 +26,9 @@ THUMBNAIL_EDGE = 400
 JPEG_QUALITY = 85
 
 
-async def record_weight(db: AsyncSession, user: User, data: BodyWeightWrite) -> BodyWeight:
+async def record_weight(
+    db: AsyncSession, user: User, data: BodyWeightWrite, *, commit: bool = True
+) -> BodyWeight:
     """Upsert the weigh-in for a day (one entry per day, per user)."""
     entry = await db.scalar(
         select(BodyWeight).where(
@@ -51,7 +53,10 @@ async def record_weight(db: AsyncSession, user: User, data: BodyWeightWrite) -> 
     if user.profile and (latest_on is None or data.recorded_on >= latest_on):
         user.profile.current_weight_kg = data.weight_kg
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     await db.refresh(entry)
     return entry
 
@@ -84,7 +89,7 @@ async def delete_weight(db: AsyncSession, user: User, entry_id: uuid.UUID) -> No
 
 
 async def record_measurement(
-    db: AsyncSession, user: User, data: MeasurementWrite
+    db: AsyncSession, user: User, data: MeasurementWrite, *, commit: bool = True
 ) -> BodyMeasurement:
     entry = await db.scalar(
         select(BodyMeasurement).where(
@@ -107,7 +112,10 @@ async def record_measurement(
     entry.note = data.note
     if data.client_uuid:
         entry.client_uuid = data.client_uuid
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     await db.refresh(entry)
     return entry
 

@@ -32,7 +32,7 @@ class _FitTrackAppState extends ConsumerState<FitTrackApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(syncProvider.notifier).sync();
+      if (mounted) ref.read(syncProvider.notifier).sync();
     });
   }
 
@@ -55,6 +55,16 @@ class _FitTrackAppState extends ConsumerState<FitTrackApp>
     final GoRouter router = ref.watch(routerProvider);
     final ThemeMode themeMode = ref.watch(themeModeProvider);
     final Locale? locale = ref.watch(localeProvider);
+
+    ref.listen<AuthState>(authControllerProvider,
+        (AuthState? previous, AuthState next) {
+      if (next.isSignedIn && previous?.isSignedIn != true) {
+        // Let the account-scoped repositories rebuild before the first push.
+        Future<void>.microtask(() async {
+          if (mounted) await ref.read(syncProvider.notifier).sync();
+        });
+      }
+    });
 
     // A rejected refresh token signs the user out from wherever they are.
     ref.listen<int>(sessionExpiredTickProvider, (int? previous, int next) {

@@ -10,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFoundError
 from app.models.body import BodyMeasurement, BodyWeight, ProgressPhoto
+from app.models.exercise import Exercise
 from app.models.goal import UserGoal
 from app.models.habit import Habit, HabitLog
 from app.models.notification import NotificationPreference
-from app.models.nutrition import Meal, WaterLog
+from app.models.nutrition import Food, Meal, WaterLog
+from app.models.program import WorkoutProgram
 from app.models.user import User, UserProfile
 from app.models.workout import PersonalRecord, WorkoutSession
 from app.schemas.user import NutritionTargetUpdate, OnboardingRequest, ProfileUpdate, UserUpdate
@@ -203,26 +205,35 @@ async def set_avatar(db: AsyncSession, user: User, key: str) -> User:
 
 
 async def build_data_export(db: AsyncSession, user: User) -> dict[str, Any]:
-    """Assemble a complete JSON export of the user's own data.
+    """Assemble the user's export, including the children of training and meal records."""
 
-    Progress photos are listed as metadata with signed URLs rather than being
-    inlined, so the export stays small and the links stay access-controlled.
-    """
+    def record(row: Any) -> dict[str, Any]:
+        return {
+            column.key: _jsonable(getattr(row, column.key))
+            for column in row.__table__.columns
+            if column.key not in {"storage_key", "thumbnail_key", "image_key"}
+        }
+
+    async def owned(model: Any, order: Any) -> list[Any]:
+        return list(await db.scalars(select(model).where(model.user_id == user.id).order_by(order)))
 
     async def rows(model: Any, order: Any) -> list[dict[str, Any]]:
-        result = await db.scalars(select(model).where(model.user_id == user.id).order_by(order))
-        out = []
-        for row in result:
-            out.append(
-                {
-                    column.key: _jsonable(getattr(row, column.key))
-                    for column in row.__table__.columns
-                    if column.key not in {"storage_key", "thumbnail_key"}
-                }
-            )
-        return out
+        return [record(row) for row in await owned(model, order)]
 
-    storage = get_storage()
+    sessions = await owned(WorkoutSession, WorkoutSession.started_at)
+    programs = await owned(WorkoutProgram, WorkoutProgram.created_at)
+    meals = await owned(Meal, Meal.logged_on)
+    custom_exercises = await db.scalars(
+        select(Exercise).where(Exercise.created_by_id == user.id).order_by(Exercise.created_at)
+    )
+    referenced_ids = {item.exercise_id for session in sessions for item in session.exercises} | {
+        item.exercise_id for program in programs for day in program.days for item in day.exercises
+    }
+    catalogue = await db.execute(
+        select(Exercise.id, Exercise.slug)
+        .where(Exercise.id.in_(referenced_ids), Exercise.is_public.is_(True))
+        .order_by(Exercise.slug)
+    )
     photos = await db.scalars(
         select(ProgressPhoto)
         .where(ProgressPhoto.user_id == user.id, ProgressPhoto.is_deleted.is_(False))
@@ -230,6 +241,7 @@ async def build_data_export(db: AsyncSession, user: User) -> dict[str, Any]:
     )
 
     return {
+        "export_version": 2,
         "exported_at": datetime.now(UTC).isoformat(),
         "account": {
             "id": str(user.id),
@@ -237,6 +249,7 @@ async def build_data_export(db: AsyncSession, user: User) -> dict[str, Any]:
             "full_name": user.full_name,
             "locale": user.locale,
             "timezone": user.timezone,
+            "theme": user.theme,
             "created_at": user.created_at.isoformat(),
         },
         "profile": (
@@ -247,11 +260,38 @@ async def build_data_export(db: AsyncSession, user: User) -> dict[str, Any]:
             if user.profile
             else None
         ),
-        "workout_sessions": await rows(WorkoutSession, WorkoutSession.started_at),
+        "workout_sessions": [
+            {
+                **record(session),
+                "exercises": [
+                    {**record(item), "sets": [record(logged) for logged in item.sets]}
+                    for item in session.exercises
+                ],
+            }
+            for session in sessions
+        ],
+        "programs": [
+            {
+                **record(program),
+                "days": [
+                    {**record(day), "exercises": [record(item) for item in day.exercises]}
+                    for day in program.days
+                ],
+            }
+            for program in programs
+        ],
+        "custom_exercises": [record(exercise) for exercise in custom_exercises],
+        "exercise_catalogue": [{"id": str(row.id), "slug": row.slug} for row in catalogue],
         "personal_records": await rows(PersonalRecord, PersonalRecord.achieved_at),
         "body_weights": await rows(BodyWeight, BodyWeight.recorded_on),
         "body_measurements": await rows(BodyMeasurement, BodyMeasurement.recorded_on),
-        "meals": await rows(Meal, Meal.logged_on),
+        "meals": [
+            {**record(meal), "items": [record(item) for item in meal.items]} for meal in meals
+        ],
+        "custom_foods": await rows(Food, Food.created_at),
+        "notification_preferences": await rows(
+            NotificationPreference, NotificationPreference.created_at
+        ),
         "water_logs": await rows(WaterLog, WaterLog.logged_on),
         "habits": await rows(Habit, Habit.created_at),
         "habit_logs": await rows(HabitLog, HabitLog.logged_on),
@@ -262,7 +302,7 @@ async def build_data_export(db: AsyncSession, user: User) -> dict[str, Any]:
                 "taken_on": photo.taken_on.isoformat(),
                 "pose": photo.pose,
                 "note": photo.note,
-                "download_url": storage.signed_url(photo.storage_key, expires_in=3600),
+                "download_url": f"/api/v1/progress/photos/{photo.id}/download",
             }
             for photo in photos
         ],

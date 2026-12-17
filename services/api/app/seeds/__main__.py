@@ -15,9 +15,7 @@ from app.core.logging import configure_logging, get_logger
 from app.db.session import SessionFactory
 from app.seeds.seeder import (
     ADMIN_EMAIL,
-    ADMIN_PASSWORD,
     DEMO_EMAIL,
-    DEMO_PASSWORD,
     seed_demo_data,
     seed_reference_data,
 )
@@ -38,8 +36,8 @@ async def main() -> None:
         if args.demo:
             await seed_demo_data(session, weeks=args.weeks)
             print("\nDemo accounts ready:")
-            print(f"  user   {DEMO_EMAIL} / {DEMO_PASSWORD}")
-            print(f"  admin  {ADMIN_EMAIL} / {ADMIN_PASSWORD}\n")
+            print(f"  user   {DEMO_EMAIL}")
+            print(f"  admin  {ADMIN_EMAIL}\n")
         else:
             await seed_reference_data(session)
             print("Reference data seeded (exercises, foods, templates).")

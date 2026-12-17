@@ -34,59 +34,71 @@ class RestTimerBar extends ConsumerWidget {
               horizontal: AppSpacing.lg,
               vertical: AppSpacing.sm,
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Semantics(
-                  liveRegion: true,
-                  label:
-                      '${l10n.t('workoutRestTimer')} ${Units.duration(timer.remainingSeconds)}',
-                  child: Text(
-                    Units.duration(timer.remainingSeconds),
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
+                Row(
+                  children: <Widget>[
+                    Semantics(
+                      excludeSemantics: true,
+                      label:
+                          '${l10n.t('workoutRestTimer')} ${Units.duration(timer.remainingSeconds)}',
+                      child: Text(
+                        Units.duration(timer.remainingSeconds),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Text(
+                        timer.exerciseName == null
+                            ? l10n.t('workoutRestTimer')
+                            : localisedName(
+                                Localizations.localeOf(context).languageCode,
+                                timer.exerciseName!,
+                                timer.exerciseNameAr,
+                              ),
+                        style: theme.textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Text(
-                    timer.exerciseName == null
-                        ? l10n.t('workoutRestTimer')
-                        : localisedName(
-                            Localizations.localeOf(context).languageCode,
-                            timer.exerciseName!,
-                            timer.exerciseNameAr,
-                          ),
-                    style: theme.textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                _TimerButton(
-                  label: l10n.t('workoutRestSubtract'),
-                  onPressed: () => controller.adjust(-15),
-                ),
-                _TimerButton(
-                  label: l10n.t('workoutRestAdd'),
-                  onPressed: () => controller.adjust(15),
-                ),
-                IconButton(
-                  onPressed:
-                      timer.isPaused ? controller.resume : controller.pause,
-                  tooltip: timer.isPaused ? 'Resume' : 'Pause',
-                  icon: Icon(
-                    timer.isPaused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
-                  ),
-                ),
-                IconButton(
-                  onPressed: controller.skip,
-                  tooltip: l10n.t('workoutRestSkip'),
-                  icon: const Icon(Icons.skip_next_rounded),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: <Widget>[
+                    _TimerButton(
+                      label: l10n.t('workoutRestSubtract'),
+                      onPressed: () => controller.adjust(-15),
+                    ),
+                    _TimerButton(
+                      label: l10n.t('workoutRestAdd'),
+                      onPressed: () => controller.adjust(15),
+                    ),
+                    IconButton(
+                      onPressed:
+                          timer.isPaused ? controller.resume : controller.pause,
+                      tooltip: l10n.t(timer.isPaused
+                          ? 'workoutRestResume'
+                          : 'workoutRestPause'),
+                      icon: Icon(
+                        timer.isPaused
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: controller.skip,
+                      tooltip: l10n.t('workoutRestSkip'),
+                      icon: const Icon(Icons.skip_next_rounded),
+                    ),
+                  ],
                 ),
               ],
             ),

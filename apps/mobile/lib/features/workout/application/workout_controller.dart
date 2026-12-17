@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -57,13 +56,15 @@ class ActiveWorkoutState {
     bool? wasQueuedOffline,
     bool clearSession = false,
     bool clearError = false,
+    bool clearSummary = false,
   }) =>
       ActiveWorkoutState(
         session: clearSession ? null : (session ?? this.session),
         isRestoring: isRestoring ?? this.isRestoring,
         isFinishing: isFinishing ?? this.isFinishing,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-        finishedSession: finishedSession ?? this.finishedSession,
+        finishedSession:
+            clearSummary ? null : (finishedSession ?? this.finishedSession),
         wasQueuedOffline: wasQueuedOffline ?? this.wasQueuedOffline,
       );
 }
@@ -74,20 +75,35 @@ class ActiveWorkoutState {
 /// persist it. Nothing waits on the network, so logging a set is instant and
 /// works with the radio off.
 class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
-  ActiveWorkoutController(this._ref) : super(const ActiveWorkoutState()) {
-    unawaited(_restore());
+  ActiveWorkoutController(this._ref, this._repository)
+      : super(const ActiveWorkoutState()) {
+    _restoring = _restore();
   }
 
   final Ref _ref;
   final math.Random _random = math.Random();
 
-  WorkoutRepository get _repository => _ref.read(workoutRepositoryProvider);
+  final WorkoutRepository _repository;
+  late final Future<void> _restoring;
+
+  Future<void> get restored => _restoring;
+  bool _starting = false;
 
   bool get _isOnline => _ref.read(isOnlineProvider);
 
   Future<void> _restore() async {
-    final WorkoutSession? stored = await _repository.readActiveLocal();
-    state = ActiveWorkoutState(session: stored, isRestoring: false);
+    try {
+      final WorkoutSession? stored = await _repository.readActiveLocal();
+      if (mounted)
+        state = ActiveWorkoutState(session: stored, isRestoring: false);
+    } on Object {
+      if (mounted) {
+        state = const ActiveWorkoutState(
+          isRestoring: false,
+          errorMessage: 'workoutDraftReadError',
+        );
+      }
+    }
   }
 
   /// A client-generated id, used as the server's idempotency key.
@@ -110,7 +126,11 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
     String? name,
     List<Exercise> exercises = const <Exercise>[],
   }) async {
+    await _restoring;
+    if (!mounted || _starting) return null;
     if (state.session != null) return state.session;
+    if (state.errorMessage != null) return null;
+    _starting = true;
 
     final String localId = _newLocalId();
     final List<SessionExercise> sessionExercises = day != null
@@ -159,7 +179,7 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
       // whichever language the app is in — the name is written once, and the
       // user can switch language afterwards.
       name: name ?? day?.name ?? _adHocName,
-      nameAr: name != null ? null : (day?.nameAr ?? _adHocNameAr),
+      nameAr: name != null ? null : (day == null ? _adHocNameAr : day.nameAr),
       status: 'in_progress',
       startedAt: DateTime.now(),
       programId: program?.id,
@@ -168,21 +188,29 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
       isLocalOnly: true,
     );
 
-    await _persist(session);
-    state = state.copyWith(session: session, clearError: true);
+    try {
+      await _persist(session);
+      if (!mounted) return null;
+      state = state.copyWith(session: session, clearError: true);
 
-    // Enrich with server context when we can; failure is not fatal.
-    if (_isOnline) {
-      try {
-        final WorkoutSession remote = await _repository.startRemote(session);
-        session = _mergeRemoteContext(session, remote);
-        await _persist(session);
-        state = state.copyWith(session: session);
-      } on ApiException {
-        // Offline start is a first-class path, not an error.
+      // Only enrich the current draft. A delayed start reply may arrive
+      // after local set edits, completion, discard, or an account change.
+      if (_isOnline) {
+        try {
+          final WorkoutSession remote = await _repository.startRemote(session);
+          if (!mounted ||
+              state.isFinishing ||
+              state.session?.localId != session.localId) return session;
+          session = _mergeRemoteContext(state.session!, remote);
+          await _update(session);
+        } on ApiException {
+          // Context and hints are optional.
+        }
       }
+      return session;
+    } finally {
+      _starting = false;
     }
-    return session;
   }
 
   /// Copy previous-performance and progression hints onto the local session.
@@ -221,6 +249,7 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
       _repository.saveActiveLocal(session);
 
   Future<void> _update(WorkoutSession session) async {
+    if (state.isFinishing) return;
     state = state.copyWith(session: session);
     await _persist(session);
   }
@@ -258,7 +287,7 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
     double? rpe,
   }) async {
     final SessionExercise? item = _exerciseById(exerciseLocalId);
-    if (item == null) return;
+    if (item == null || state.isFinishing) return;
 
     final List<WorkoutSet> sets = item.sets.map((WorkoutSet set) {
       if (set.localId != setLocalId) return set;
@@ -278,8 +307,8 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
 
     await _replaceExercise(item.copyWith(sets: sets));
 
-    if (!item.isWarmUpSet(setLocalId)) {
-      _ref.read(restTimerProvider.notifier).start(
+    if (mounted && !state.isFinishing && !item.isWarmUpSet(setLocalId)) {
+      await _ref.read(restTimerProvider.notifier).start(
             item.restSeconds,
             // Both names travel to the timer; the bar picks by locale, since
             // resolving here would need a locale this controller has no
@@ -445,7 +474,7 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
   /// personal records; offline it is queued and syncs later.
   Future<WorkoutSession?> finish({String? notes, int? perceivedEffort}) async {
     final WorkoutSession? session = state.session;
-    if (session == null) return null;
+    if (session == null || state.isFinishing) return null;
 
     state = state.copyWith(isFinishing: true, clearError: true);
 
@@ -453,7 +482,8 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
     final WorkoutSession finished = session.copyWith(
       status: 'completed',
       completedAt: completedAt,
-      durationSeconds: completedAt.difference(session.startedAt).inSeconds,
+      durationSeconds:
+          math.max(0, completedAt.difference(session.startedAt).inSeconds),
       notes: notes,
       perceivedEffort: perceivedEffort,
       totalVolumeKg: session.localVolumeKg,
@@ -466,6 +496,7 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
       try {
         final WorkoutSession saved = await _repository.finishRemote(finished);
         await _repository.clearActiveLocal();
+        if (!mounted) return null;
         state = ActiveWorkoutState(
           isRestoring: false,
           finishedSession: saved,
@@ -473,7 +504,8 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
         );
         return saved;
       } on ApiException catch (error) {
-        if (!error.isConnectivity) {
+        if (!mounted) return null;
+        if (!error.isConnectivity && !error.isServerError) {
           state =
               state.copyWith(isFinishing: false, errorMessage: error.message);
           return null;
@@ -482,8 +514,18 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
       }
     }
 
-    await _repository.enqueueFinished(finished);
-    await _repository.clearActiveLocal();
+    try {
+      await _repository.enqueueFinished(finished);
+    } catch (_) {
+      if (mounted) {
+        state = state.copyWith(
+          isFinishing: false,
+          errorMessage: 'workoutDraftWriteError',
+        );
+      }
+      return null;
+    }
+    if (!mounted) return null;
     state = ActiveWorkoutState(
       isRestoring: false,
       finishedSession: finished,
@@ -494,14 +536,15 @@ class ActiveWorkoutController extends StateNotifier<ActiveWorkoutState> {
 
   Future<void> discard() async {
     final WorkoutSession? session = state.session;
-    if (session == null) return;
+    if (session == null || state.isFinishing) return;
     _ref.read(restTimerProvider.notifier).skip();
     await _repository.discard(session);
+    if (!mounted) return;
     state = const ActiveWorkoutState(isRestoring: false);
   }
 
   void clearSummary() =>
-      state = state.copyWith(finishedSession: null, wasQueuedOffline: false);
+      state = state.copyWith(clearSummary: true, wasQueuedOffline: false);
 }
 
 /// Convenience predicate used by [ActiveWorkoutController].
@@ -517,7 +560,8 @@ extension on SessionExercise {
 final StateNotifierProvider<ActiveWorkoutController, ActiveWorkoutState>
     activeWorkoutProvider =
     StateNotifierProvider<ActiveWorkoutController, ActiveWorkoutState>(
-  (Ref ref) => ActiveWorkoutController(ref),
+  (Ref ref) =>
+      ActiveWorkoutController(ref, ref.watch(workoutRepositoryProvider)),
 );
 
 /// Workout history, paged.
@@ -525,6 +569,7 @@ final FutureProviderFamily<PagedResult<WorkoutSession>, int>
     workoutHistoryProvider =
     FutureProvider.family<PagedResult<WorkoutSession>, int>(
         (Ref ref, int page) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref.watch(workoutRepositoryProvider).history(page: page);
 });
 
@@ -535,5 +580,6 @@ final FutureProviderFamily<WorkoutSession, String> workoutDetailProvider =
 
 final FutureProvider<List<PersonalRecord>> personalRecordsProvider =
     FutureProvider<List<PersonalRecord>>((Ref ref) {
+  ref.watch(workoutSyncRevisionProvider);
   return ref.watch(workoutRepositoryProvider).personalRecords();
 });

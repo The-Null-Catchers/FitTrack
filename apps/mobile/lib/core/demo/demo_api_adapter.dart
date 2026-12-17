@@ -539,13 +539,22 @@ class DemoApiAdapter implements HttpClientAdapter {
     final String sub = p.length > 1 ? p[1] : '';
     if (sub.isEmpty) {
       if (method == 'POST') {
+        final Map<String, dynamic> requested = _asMap(body);
+        final String id = requested['client_uuid'] as String? ??
+            requested['id'] as String? ??
+            _id();
+        final Map<String, dynamic>? existing =
+            _asMap(_store.map('session_details'))[id] as Map<String, dynamic>?;
+        if (existing != null) return existing;
         final Map<String, dynamic> started = <String, dynamic>{
-          ..._asMap(body),
-          'id': _asMap(body)['id'] ?? _id(),
-          'started_at': _asMap(body)['started_at'] ?? _now(),
+          ...requested,
+          'id': id,
+          'status': 'in_progress',
+          'started_at': requested['started_at'] ?? _now(),
           'completed_at': null,
-          'exercises': _asMap(body)['exercises'] ?? <dynamic>[],
+          'exercises': _hydrateWorkoutExercises(requested['exercises']),
         };
+        await _store.putInMap('session_details', id, started);
         return started;
       }
       final List<Map<String, dynamic>> all = _store.list('workout_sessions');
@@ -557,10 +566,14 @@ class DemoApiAdapter implements HttpClientAdapter {
     final String action = p.length > 2 ? p[2] : '';
 
     if (action == 'finish') {
+      final Map<String, dynamic> requested = _asMap(body);
       final Map<String, dynamic> finished = <String, dynamic>{
-        ..._asMap(body),
+        ..._asMap(_asMap(_store.map('session_details'))[id]),
+        ...requested,
         'id': id,
-        'completed_at': _now(),
+        'status': 'completed',
+        'completed_at': requested['completed_at'] ?? _now(),
+        'exercises': _hydrateWorkoutExercises(requested['exercises']),
       };
       final List<Map<String, dynamic>> all = _store.list('workout_sessions');
       all.removeWhere((Map<String, dynamic> e) => e['id'] == id);
@@ -596,6 +609,26 @@ class DemoApiAdapter implements HttpClientAdapter {
     return found;
   }
 
+  List<Map<String, dynamic>> _hydrateWorkoutExercises(Object? entries) {
+    final Map<Object?, Map<String, dynamic>> catalogue =
+        <Object?, Map<String, dynamic>>{
+      for (final Map<String, dynamic> item in _store.list('exercises'))
+        item['id']: item,
+    };
+    return (entries as List<dynamic>? ?? const <dynamic>[]).map((dynamic item) {
+      final Map<String, dynamic> row = _asMap(item);
+      final String id = row['exercise_id'] as String? ?? '';
+      final Object exercise = row['exercise'] ??
+          catalogue[id] ??
+          <String, dynamic>{
+            'id': id,
+            'name': 'Exercise unavailable',
+            'name_ar': 'التمرين غير متاح',
+          };
+      return <String, dynamic>{...row, 'exercise': exercise};
+    }).toList();
+  }
+
   /// Trim a finished session down to the fields the history list shows.
   Map<String, dynamic> _summarise(Map<String, dynamic> full) {
     final List<dynamic> exercises =
@@ -618,6 +651,7 @@ class DemoApiAdapter implements HttpClientAdapter {
       'id': full['id'],
       'name': full['name'] ?? (_isArabic ? 'تمرين' : 'Workout'),
       'name_ar': full['name_ar'],
+      'status': full['status'],
       'started_at': full['started_at'],
       'completed_at': full['completed_at'],
       'duration_seconds': full['duration_seconds'],

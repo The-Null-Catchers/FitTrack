@@ -69,13 +69,6 @@ async def _build_context(db: AsyncSession, user: User) -> str:
         return ""
 
     overview = await analytics_service.training_overview(db, user, time_range="30d")
-    active_program = await db.scalar(
-        select(WorkoutProgram).where(
-            WorkoutProgram.user_id == user.id,
-            WorkoutProgram.status == ProgramStatus.ACTIVE,
-            WorkoutProgram.is_deleted.is_(False),
-        )
-    )
     top_groups = ", ".join(
         f"{g['muscle_group']} {g['percent']}%" for g in overview["volume_by_muscle_group"][:4]
     )
@@ -95,12 +88,6 @@ async def _build_context(db: AsyncSession, user: User) -> str:
     ]
     if top_groups:
         lines.append(f"- Volume split: {top_groups}")
-    if active_program:
-        lines.append(f"- Active program: {active_program.name}")
-    if profile.current_weight_kg:
-        lines.append(f"- Body weight: {profile.current_weight_kg} kg")
-        if profile.target_weight_kg:
-            lines.append(f"- Target weight: {profile.target_weight_kg} kg")
     return "\n".join(lines)
 
 
@@ -293,13 +280,12 @@ async def generate_plan(
             code="plan_not_possible",
         )
 
-    provider = get_ai_provider()
     generation = AIGeneration(
         user_id=user.id,
         kind=AIGenerationKind.WORKOUT_PLAN,
         status=AIGenerationStatus.SUCCEEDED,
-        provider=provider.name,
-        model=settings.AI_MODEL,
+        provider="rules",
+        model="training-planner",
         request_payload=data.model_dump(mode="json"),
         result_payload=plan,
         completed_at=datetime.now(UTC),
