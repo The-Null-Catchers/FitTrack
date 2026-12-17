@@ -37,3 +37,7 @@ CI runs exactly these, plus the migration and Docker builds.
 
 Describe what changed and why, in the imperative. The body matters more than the
 subject for anything non-obvious.
+
+## Language and organization policy
+
+Write technical documentation, source comments, docstrings, commit messages, pull request descriptions, and issue discussions in English. Keep product translations and multilingual test data in dedicated localization resources or fixture paths. The organization policy and CI enforcement details are maintained in the [The Null Catchers contribution guide](https://github.com/The-Null-Catchers/.github/blob/main/CONTRIBUTING.md).
